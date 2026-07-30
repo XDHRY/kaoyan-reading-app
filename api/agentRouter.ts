@@ -8,7 +8,7 @@ import { callChat, resolveBinding } from "./channelRouter";
 import { getActivePrompt } from "./contentRouter";
 import { buildMethodContext } from "./lib/methodKnowledge";
 import { runPipelineJob } from "./lib/pipelineRunner";
-import { loadContent } from "./lib/agentCore";
+import { loadContent, normalizeGenerated } from "./lib/agentCore";
 import type { ChatMessage } from "./llm/client";
 
 /** 从审题结果提取题型集合，用于知识引擎精准装配 */
@@ -553,12 +553,13 @@ export const agentRouter = createRouter({
       const system = await promptOf("agent_generator", FALLBACK_PROMPTS.agent_generator, uid);
       const methodology = await buildMethodContext("agent_generator", input.focusTypes);
       const difficultyZh = { easy: "偏简单（词汇友好）", medium: "标准考研难度", hard: "偏难（长难句多）" }[input.difficulty];
-      const { data, model } = await chatJson<Record<string, unknown>>(
+      const { data: rawData, model } = await chatJson<Record<string, unknown>>(
         "agent_generator",
         system,
         `话题：${input.topic}\n难度：${difficultyZh}\n${input.focusTypes.length ? `重点题型：${input.focusTypes.join("、")}` : ""}\n\n方法论参考：\n${methodology}`,
         { maxTokens: 16384, userId: uid },
       );
+      const data = normalizeGenerated(rawData);
       const db = getDb();
       const [{ id }] = await db
         .insert(generatedSets)
@@ -581,7 +582,7 @@ export const agentRouter = createRouter({
       const db = getDb();
       const set = await db.query.generatedSets.findFirst({ where: eq(generatedSets.id, input.generatedId) });
       if (!set) throw new Error("生成题不存在");
-      const qs = (set.payload.questions ?? []) as {
+      const qs = (normalizeGenerated(set.payload as Record<string, unknown>).questions ?? []) as {
         qNo: number; stem: string; qType: string; options: string[]; answer: string; design?: string;
       }[];
       const verdicts: Record<string, boolean> = {};

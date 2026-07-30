@@ -36,18 +36,60 @@ export async function loadContent(kind: "exam" | "generated", refId: number): Pr
   }
   const set = await db.query.generatedSets.findFirst({ where: eq(generatedSets.id, refId) });
   if (!set) throw new Error("生成题不存在");
-  const p = set.payload as {
-    title?: string;
-    paragraphs?: string[];
-    questions?: { qNo: number; stem: string; qType?: string; options: string[]; answer?: string }[];
-  };
+  const p = normalizeGenerated(set.payload as Record<string, unknown>);
   return {
-    paragraphs: p.paragraphs ?? [],
-    questions: (p.questions ?? []).map((q) => ({
-      key: `g${q.qNo}`, qNo: q.qNo, stem: q.stem, qType: q.qType ?? "unknown", options: q.options, answer: q.answer ?? null,
+    paragraphs: p.paragraphs as string[],
+    questions: (p.questions as { qNo: number; stem: string; qType: string; options: string[]; answer: string }[]).map((q) => ({
+      key: `g${q.qNo}`, qNo: q.qNo, stem: q.stem, qType: q.qType, options: q.options, answer: q.answer || null,
     })),
-    title: `AI 生成 · ${p.title ?? set.topic}`,
+    title: `AI 生成 · ${(p.title as string) || set.topic}`,
   };
+}
+
+/**
+ * 清洗命题官输出：段落/题干强制为字符串，选项剥掉字母前缀，
+ * 题号去重重排为 1..5，剔除缺题干/缺选项/缺答案的残题，glossary 英汉成对。
+ * 模型的任何小任性都在这里被拦住，下游永远拿到干净结构。
+ */
+export function normalizeGenerated(raw: Record<string, unknown>): Record<string, unknown> {
+  const paragraphs = Array.isArray(raw.paragraphs)
+    ? raw.paragraphs.map((s) => String(s ?? "").trim()).filter(Boolean)
+    : [];
+  const answerLetter = (v: unknown): string => {
+    const m = String(v ?? "").trim().toUpperCase().match(/[A-D]/);
+    return m ? m[0] : "";
+  };
+  const cleanOptions = (v: unknown): string[] =>
+    Array.isArray(v)
+      ? v.map((o) => String(o ?? "").replace(/^\s*[A-D]\s*[.、．)]\s*/i, "").trim()).filter(Boolean)
+      : [];
+  const seen = new Set<number>();
+  const questions = (Array.isArray(raw.questions) ? raw.questions : [])
+    .map((q, i) => {
+      const it = (q ?? {}) as Record<string, unknown>;
+      return {
+        qNo: Number(it.qNo) || i + 1,
+        stem: String(it.stem ?? "").trim(),
+        qType: String(it.qType ?? "unknown").trim() || "unknown",
+        options: cleanOptions(it.options),
+        answer: answerLetter(it.answer),
+        design: String(it.design ?? "").trim(),
+      };
+    })
+    .filter((q) => {
+      if (!q.stem || q.options.length < 2 || !q.answer || seen.has(q.qNo)) return false;
+      seen.add(q.qNo);
+      return true;
+    })
+    .slice(0, 5)
+    .map((q, i) => ({ ...q, qNo: i + 1 }));
+  const glossary = (Array.isArray(raw.glossary) ? raw.glossary : [])
+    .map((g) => {
+      const it = (g ?? {}) as Record<string, unknown>;
+      return { en: String(it.en ?? "").trim(), zh: String(it.zh ?? "").trim() };
+    })
+    .filter((g) => g.en && g.zh);
+  return { title: String(raw.title ?? "").trim(), paragraphs, questions, glossary };
 }
 
 export function passageTextOf(paragraphs: string[]): string {
@@ -85,7 +127,8 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
 输出 JSON：{"items": [{"qNo": 题号, "answer": "A/B/C/D", "why": "依据（中文，40字内）"}]}
 规则：只依据原文证据，不要迎合任何既有结论。`,
   agent_generator: `你是考研英语阅读的命题官。任务：仿考研英语一阅读风格命题。
-要求：文章450词左右，题材风格贴近真题（社会科学/科技/经济/文化评论），论证结构清晰；5道题覆盖至少3种题型；干扰项按真题套路设计（正反混淆/偷换概念/答非所问/无中生有/过于绝对）。
+要求：文章450词左右，题材风格贴近真题（社会科学/科技/经济/文化评论），论证结构清晰；恰好5道题（不得多不得少），题号 qNo 从 1 到 5 连续，覆盖至少3种题型；干扰项按真题套路设计（正反混淆/偷换概念/答非所问/无中生有/过于绝对）。
+格式铁律：options 数组里只写选项正文，绝对不要带"A."之类字母前缀；answer 只写单个字母（A/B/C/D）。
 输出 JSON：{"title": "话题（中文）", "paragraphs": ["段落1", "..."], "questions": [{"qNo": 1, "stem": "题干", "qType": "题型英文标识", "options": ["A...", "B...", "C...", "D..."], "answer": "A", "design": "出题思路与干扰项设计说明（中文）"}], "glossary": [{"en": "重点单词", "zh": "汉语翻译"}]}
 规则：glossary 必须覆盖文中全部超纲词，全部英汉对照。`,
 };
