@@ -1,0 +1,348 @@
+import { z } from "zod";
+import { eq, asc, desc } from "drizzle-orm";
+import { createRouter, publicQuery } from "./middleware";
+import { getDb } from "./queries/connection";
+import { passages, questions, analyses, practiceRecords, generatedSets, knowledgeCards } from "@db/schema";
+import { callChat, resolveBinding } from "./channelRouter";
+import { getActivePrompt } from "./contentRouter";
+import type { ChatMessage } from "./llm/client";
+
+/** 让模型只输出 JSON，并容错解析 */
+async function chatJson<T>(
+  role: string,
+  system: string,
+  user: string,
+  opts: { maxTokens?: number } = {},
+): Promise<{ data: T; model: string }> {
+  const resolved = await resolveBinding(role, "chat");
+  if (!resolved) throw new Error(`角色 ${role} 没有可用的渠道绑定，请到设置中心配置`);
+  const messages: ChatMessage[] = [
+    { role: "system", content: system + "\n\n只输出合法 JSON，不要输出任何其他文字、解释或代码块标记。" },
+    { role: "user", content: user },
+  ];
+  const result = await callChat(resolved.channel, resolved.model, messages, { maxTokens: opts.maxTokens ?? 8192 });
+  const text = result.content.trim().replace(/^```(?:json)?|```$/g, "").trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start === -1 || end === -1) {
+    throw new Error(`模型未返回 JSON（原始输出前200字）：${text.slice(0, 200) || "（空）"}`);
+  }
+  try {
+    return { data: JSON.parse(text.slice(start, end + 1)) as T, model: result.model };
+  } catch {
+    throw new Error(`模型返回的 JSON 无法解析（片段）：${text.slice(start, start + 200)}`);
+  }
+}
+
+async function promptOf(role: string, fallback: string): Promise<string> {
+  return (await getActivePrompt(role)) ?? fallback;
+}
+
+/** 把方法论知识库注入提示词（相关节点） */
+async function methodologyContext(): Promise<string> {
+  const db = getDb();
+  const cards = await db.select().from(knowledgeCards);
+  const lines = cards.map((c) => {
+    const pts = c.points.map((p) => `  - ${p.zh}（${p.en}）`).join("\n");
+    const cs = c.cautions.map((p) => `  ! ${p.zh}（${p.en}）`).join("\n");
+    return `【${c.nodeId} ${c.title} / ${c.titleEn}】\n${pts}${cs ? "\n" + cs : ""}`;
+  });
+  return lines.join("\n\n");
+}
+
+function passageText(p: typeof passages.$inferSelect): string {
+  return p.paragraphs.map((para, i) => `[第${i + 1}段] ${para}`).join("\n\n");
+}
+
+async function loadPassage(id: number) {
+  const db = getDb();
+  const passage = await db.query.passages.findFirst({ where: eq(passages.id, id) });
+  if (!passage) throw new Error("真题不存在");
+  const qs = await db.select().from(questions).where(eq(questions.passageId, id)).orderBy(asc(questions.qNo));
+  return { passage, questions: qs };
+}
+
+const FALLBACK_PROMPTS: Record<string, string> = {
+  agent_structure: `你是考研英语阅读的结构分析师。任务：分析给定考研英语一阅读文章的行文结构与写作思路。
+输出 JSON：{
+  "pattern": "篇章模式（对比论证/举例论证/原因分析/引用论证之一，附中文解释）",
+  "gist": "全文主旨一句话（中文）",
+  "paragraphs": [{"no": 段落号, "role": "该段在全文中的作用（中文）", "topic": "该段主旨（中文）", "keySentence": "段落主旨句原文"}],
+  "logicFlow": "段落之间的逻辑推进（中文，200字内）"
+}
+规则：所有英文术语必须附中文翻译，如 transition（转折）。`,
+  agent_question: `你是考研英语阅读的审题官。任务：对每道题执行"读题3Q"——Q1判题型（依据题型标志词）、Q2翻译题干（题目问什么）、Q3确定定位词（3排除原则：排除题型标志词、虚词、提问部分；时间/数字/人名/地名/组织保留）。
+题型只从八种中选：example（例证题）/attitude（态度题）/vocab（语义题）/cause（因果题）/viewpoint（观点题）/detail（细节题）/infer（推断题）/main（主旨题）。
+输出 JSON：{"items": [{"qNo": 题号, "qType": "八选一英文标识", "qTypeZh": "中文题型名", "marker": "题型标志词原文", "stemZh": "题干汉语翻译", "locators": ["定位词"], "reasoning": "判定依据（中文，80字内）"}]}`,
+  agent_locator: `你是考研英语阅读的定位官。任务：根据审题结果在原文中定位。
+原则：题文同序；以句子为单位找定位词；定位词有四种改写（同根改写/同义改写/全拼缩写/同类改写）。
+按题型固定解题范围：例证题看例子范围前后句；语义题看定位句及线索句；观点题看人物引言；因果题看因果所在句；态度题看定位句或N+1句；细节题本句优先；主旨题看N+1句（各段首句+末段尾句）。
+输出 JSON：{"items": [{"qNo": 题号, "paraNo": 定位段落号, "sentence": "定位句原文", "sentenceZh": "定位句汉语翻译", "scope": "最大解题范围说明（中文）", "rewriteForm": "定位词改写形式"}]}`,
+  agent_solver: `你是考研英语阅读的解题官。任务：在解题范围内对比四个选项，给出答案。
+方法：先用易错对比点（因果/否定/时间/比较级/最高级/方向趋势/情感正负/静动态/人物身份/金钱线索）排除；再用成分优先级（主语＞谓语＞宾语＞修饰）比对。
+正确项特征优先级：同义改写＞概括总结＞逻辑反向＞中心主旨词保底。
+错误项类型：正反混淆/偷换概念/答非所问/无中生有/过于绝对。
+输出 JSON：{"items": [{"qNo": 题号, "answer": "A/B/C/D", "answerFeature": "正确项特征（同义改写等）", "answerZh": "正确选项汉语翻译", "evidence": "原文证据句", "evidenceZh": "证据句汉语翻译", "options": [{"label": "A", "verdict": "对/错", "flawType": "错误类型或空", "analysis": "逐项分析（中文，60字内）"}], "reasoning": "解题完整思路（中文，150字内）"}]}`,
+  agent_reviewer: `你是考研英语阅读的校验官。任务：复核审题、定位、解题三个环节。
+检查点：1) 题型判定是否符合标志词；2) 定位句是否与题干真正对应、范围是否符合题型规则；3) 答案在原文是否有明确证据；4) 干扰项分析是否成立；5) 表达是否零基础小白能看懂、英文术语是否都附了中文翻译。
+输出 JSON：{"pass": true或false, "issues": [{"qNo": 题号或0, "stage": "question/locate/solve", "problem": "问题描述", "fix": "修正建议"}], "comment": "总评（中文，100字内）"}
+标准严格：证据不足、方法用错、小白看不懂，都必须打回。`,
+  agent_generator: `你是考研英语阅读的命题官。任务：仿考研英语一阅读风格命题。
+要求：文章450词左右，题材风格贴近真题（社会科学/科技/经济/文化评论），论证结构清晰；5道题覆盖至少3种题型；干扰项按真题套路设计（正反混淆/偷换概念/答非所问/无中生有/过于绝对）。
+输出 JSON：{"title": "话题（中文）", "paragraphs": ["段落1", "..."], "questions": [{"qNo": 1, "stem": "题干", "qType": "题型英文标识", "options": ["A...", "B...", "C...", "D..."], "answer": "A", "design": "出题思路与干扰项设计说明（中文）"}], "glossary": [{"en": "重点单词", "zh": "汉语翻译"}]}
+规则：glossary 必须覆盖文中全部超纲词，全部英汉对照。`,
+};
+
+const MAX_RETRY = 2;
+
+export const agentRouter = createRouter({
+  /** A1 结构分析 */
+  analyzeStructure: publicQuery
+    .input(z.object({ passageId: z.number() }))
+    .mutation(async ({ input }) => {
+      const { passage } = await loadPassage(input.passageId);
+      const system = await promptOf("agent_structure", FALLBACK_PROMPTS.agent_structure);
+      const { data, model } = await chatJson<Record<string, unknown>>(
+        "agent_structure",
+        system,
+        passageText(passage),
+      );
+      return { structure: data, model };
+    }),
+
+  /** A2 审题（一次审全部题） */
+  analyzeQuestions: publicQuery
+    .input(z.object({ passageId: z.number() }))
+    .mutation(async ({ input }) => {
+      const { passage, questions: qs } = await loadPassage(input.passageId);
+      const system = await promptOf("agent_question", FALLBACK_PROMPTS.agent_question);
+      const qText = qs
+        .map((q) => `第${q.qNo}题：${q.stem}\n选项：${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join(" / ")}`)
+        .join("\n\n");
+      const { data, model } = await chatJson<{ items: unknown[] }>(
+        "agent_question",
+        system,
+        `文章：\n${passageText(passage)}\n\n题目：\n${qText}`,
+      );
+      return { items: data.items, model };
+    }),
+
+  /** A3 定位 */
+  locate: publicQuery
+    .input(z.object({ passageId: z.number(), questionAnalysis: z.array(z.record(z.string(), z.unknown())) }))
+    .mutation(async ({ input }) => {
+      const { passage } = await loadPassage(input.passageId);
+      const system = await promptOf("agent_locator", FALLBACK_PROMPTS.agent_locator);
+      const { data, model } = await chatJson<{ items: unknown[] }>(
+        "agent_locator",
+        system,
+        `文章：\n${passageText(passage)}\n\n审题结果：\n${JSON.stringify(input.questionAnalysis, null, 2)}`,
+      );
+      return { items: data.items, model };
+    }),
+
+  /** A4 解题 + A5 校验（打回最多重跑 2 次） */
+  solve: publicQuery
+    .input(
+      z.object({
+        passageId: z.number(),
+        questionAnalysis: z.array(z.record(z.string(), z.unknown())),
+        locateResult: z.array(z.record(z.string(), z.unknown())),
+        structure: z.record(z.string(), z.unknown()).optional(),
+        userAnswers: z.record(z.string(), z.string()).optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const { passage, questions: qs } = await loadPassage(input.passageId);
+      const solverSystem = await promptOf("agent_solver", FALLBACK_PROMPTS.agent_solver);
+      const reviewerSystem = await promptOf("agent_reviewer", FALLBACK_PROMPTS.agent_reviewer);
+      const qText = qs
+        .map((q) => `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`)
+        .join("\n\n");
+      const baseUser = `文章：\n${passageText(passage)}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(input.questionAnalysis)}\n\n定位结果：\n${JSON.stringify(input.locateResult)}`;
+
+      let solveData: { items: unknown[] } | null = null;
+      let reviewData: Record<string, unknown> = { pass: true, issues: [], comment: "" };
+      const trace: { stage: string; ok: boolean; note: string }[] = [];
+      let lastModel = "";
+      let fixNote = "";
+
+      for (let attempt = 0; attempt <= MAX_RETRY; attempt++) {
+        const solved = await chatJson<{ items: unknown[] }>(
+          "agent_solver",
+          solverSystem,
+          baseUser + fixNote,
+          { maxTokens: 16384 },
+        );
+        solveData = solved.data;
+        lastModel = solved.model;
+        trace.push({ stage: "solve", ok: true, note: attempt === 0 ? "首次解题" : `第${attempt}次打回重解` });
+
+        const reviewed = await chatJson<Record<string, unknown>>(
+          "agent_reviewer",
+          reviewerSystem,
+          `文章：\n${passageText(passage)}\n\n题目：\n${qText}\n\n审题：\n${JSON.stringify(input.questionAnalysis)}\n\n定位：\n${JSON.stringify(input.locateResult)}\n\n解题：\n${JSON.stringify(solveData)}`,
+          { maxTokens: 16384 },
+        );
+        reviewData = reviewed.data;
+        const pass = reviewData.pass === true;
+        trace.push({
+          stage: "review",
+          ok: pass,
+          note: pass ? "校验通过" : `校验打回：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
+        });
+        if (pass) break;
+        fixNote = `\n\n校验官打回意见（请修正后重新解题）：\n${JSON.stringify(reviewData.issues ?? [])}`;
+      }
+
+      // 用户答案对错判定
+      const verdicts: Record<string, boolean> = {};
+      if (input.userAnswers && solveData) {
+        for (const item of solveData.items as { qNo: number; answer: string }[]) {
+          const q = qs.find((x) => x.qNo === item.qNo);
+          if (q && input.userAnswers[String(q.id)]) {
+            verdicts[String(q.id)] = input.userAnswers[String(q.id)] === item.answer;
+          }
+        }
+      }
+
+      return {
+        solved: solveData?.items ?? [],
+        review: reviewData,
+        trace,
+        verdicts,
+        model: lastModel,
+      };
+    }),
+
+  /** 保存解析产物 + 做题记录 */
+  saveResult: publicQuery
+    .input(
+      z.object({
+        passageId: z.number(),
+        payload: z.record(z.string(), z.unknown()),
+        modelUsed: z.string(),
+        answers: z.record(z.string(), z.string()).optional(),
+        verdicts: z.record(z.string(), z.boolean()).optional(),
+        durationSec: z.number().optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      await db.insert(analyses).values({
+        passageId: input.passageId,
+        payload: input.payload,
+        modelUsed: input.modelUsed,
+      });
+      if (input.answers) {
+        await db.insert(practiceRecords).values({
+          passageId: input.passageId,
+          answers: input.answers,
+          verdicts: input.verdicts ?? null,
+          durationSec: input.durationSec ?? null,
+        });
+      }
+      return { ok: true };
+    }),
+
+  /** 历史解析列表 */
+  analysisList: publicQuery.input(z.object({ passageId: z.number() })).query(async ({ input }) => {
+    const db = getDb();
+    return db
+      .select()
+      .from(analyses)
+      .where(eq(analyses.passageId, input.passageId))
+      .orderBy(desc(analyses.createdAt));
+  }),
+
+  /** 学习统计（仪表盘） */
+  stats: publicQuery.query(async () => {
+    const db = getDb();
+    const records = await db.select().from(practiceRecords).orderBy(desc(practiceRecords.createdAt));
+    const allPassages = await db.select().from(passages);
+    const doneSet = new Set(records.map((r) => r.passageId));
+    let correct = 0;
+    let total = 0;
+    for (const r of records) {
+      if (!r.verdicts) continue;
+      for (const v of Object.values(r.verdicts)) {
+        total++;
+        if (v) correct++;
+      }
+    }
+    // 连续天数
+    const days = new Set(records.map((r) => r.createdAt.toISOString().slice(0, 10)));
+    let streak = 0;
+    const today = new Date();
+    for (;;) {
+      const d = new Date(today.getTime() - streak * 86400000).toISOString().slice(0, 10);
+      if (days.has(d)) streak++;
+      else break;
+    }
+    const last = records[0] ?? null;
+    return {
+      totalPassages: allPassages.length,
+      donePassages: doneSet.size,
+      totalQuestions: total,
+      correctQuestions: correct,
+      accuracy: total > 0 ? Math.round((correct / total) * 100) : 0,
+      streak,
+      lastPassageId: last?.passageId ?? null,
+      lastAt: last?.createdAt ?? null,
+    };
+  }),
+
+  /** 做题记录（按篇章） */
+  recordsByPassage: publicQuery.input(z.object({ passageId: z.number() })).query(async ({ input }) => {
+    const db = getDb();
+    return db
+      .select()
+      .from(practiceRecords)
+      .where(eq(practiceRecords.passageId, input.passageId))
+      .orderBy(desc(practiceRecords.createdAt));
+  }),
+
+  /** A6 AI 命题 */
+  generate: publicQuery
+    .input(
+      z.object({
+        topic: z.string().min(1),
+        difficulty: z.enum(["easy", "medium", "hard"]).default("medium"),
+        focusTypes: z.array(z.string()).default([]),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const system = await promptOf("agent_generator", FALLBACK_PROMPTS.agent_generator);
+      const methodology = await methodologyContext();
+      const difficultyZh = { easy: "偏简单（词汇友好）", medium: "标准考研难度", hard: "偏难（长难句多）" }[input.difficulty];
+      const { data, model } = await chatJson<Record<string, unknown>>(
+        "agent_generator",
+        system,
+        `话题：${input.topic}\n难度：${difficultyZh}\n${input.focusTypes.length ? `重点题型：${input.focusTypes.join("、")}` : ""}\n\n方法论参考：\n${methodology}`,
+        { maxTokens: 16384 },
+      );
+      const db = getDb();
+      const [{ id }] = await db
+        .insert(generatedSets)
+        .values({ topic: input.topic, difficulty: input.difficulty, payload: data, modelUsed: model })
+        .$returningId();
+      return { id, set: data, model };
+    }),
+
+  /** 已生成题目列表 */
+  generatedList: publicQuery.query(async () => {
+    const db = getDb();
+    const rows = await db.select().from(generatedSets).orderBy(desc(generatedSets.createdAt));
+    return rows.map((r) => ({
+      id: r.id,
+      topic: r.topic,
+      difficulty: r.difficulty,
+      modelUsed: r.modelUsed,
+      createdAt: r.createdAt,
+    }));
+  }),
+  generatedDetail: publicQuery.input(z.object({ id: z.number() })).query(async ({ input }) => {
+    const db = getDb();
+    return db.query.generatedSets.findFirst({ where: eq(generatedSets.id, input.id) });
+  }),
+});

@@ -2,74 +2,181 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 5.9% 10%;
-    --radius: 0.625rem;
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 240 5.9% 10%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
-    --sidebar-accent-foreground: 240 5.9% 10%;
-    --sidebar-border: 220 13% 91%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
-  }
-
-  .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 240 4.9% 83.9%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
-  }
+/* ============ 水墨国风 · 设计 token ============ */
+:root {
+  /* 色 */
+  --paper: #f6f2e8;
+  --paper-deep: #efe9db;
+  --ink: #101010;
+  --ink-2: #3d3a34;
+  --ink-3: #8a8478;
+  --line: #ddd5c3;
+  --vermilion: #c0392b;
+  --vermilion-deep: #9c2b20;
+  --bamboo: #6b7f5e;
+  /* 字 */
+  --font-zh: "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --font-en: Georgia, "Noto Serif SC", serif;
+  --font-mono: "Courier New", monospace;
+  --font-brush: "Zhi Mang Xing", "Noto Serif SC", serif;
+  /* 动 */
+  --ease-ink: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@layer base {
-  * {
-    @apply border-border;
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-zh);
+  font-size: 17px;
+  line-height: 1.9;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 纸纹（代码绘制，零外链） */
+.paper-grain::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.5;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.55 0 0 0 0 0.52 0 0 0 0 0.46 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ============ 墨色晕染入场 ============ */
+@keyframes ink-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(12px);
   }
-  body {
-    @apply bg-background text-foreground;
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+.ink-in {
+  animation: ink-in 0.7s var(--ease-ink) both;
+}
+
+/* 印章落章 */
+@keyframes seal-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.5) rotate(var(--seal-rot, 18deg));
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.94) rotate(var(--seal-rot, 18deg));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(var(--seal-rot, 18deg));
+  }
+}
+.seal-stamp {
+  animation: seal-stamp 0.45s var(--ease-ink) both;
+}
+
+/* 墨线生长 */
+@keyframes ink-line {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.ink-line-draw {
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: ink-line 1.6s var(--ease-ink) forwards;
+}
+
+/* ============ 组件语言 ============ */
+/* 双线框（线装书框） */
+.book-frame {
+  border: 1px solid var(--ink-2);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 3px var(--paper), inset 0 0 0 4px var(--line);
+}
+/* 硬偏移印刷影 */
+.print-shadow {
+  box-shadow: 2px 2px 0 rgba(16, 16, 16, 0.55);
+}
+/* 发丝分隔 */
+.hairline-b {
+  border-bottom: 1px solid var(--line);
+}
+.hairline-r {
+  border-right: 1px solid var(--line);
+}
+
+/* 元信息标签：打字机质感 */
+.meta-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* 竖排题字 */
+.vertical-rl {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.35em;
+}
+
+/* 英文阅读正文：大字宽松 */
+.reading-en {
+  font-family: var(--font-en);
+  font-size: 19px;
+  line-height: 2.05;
+  color: var(--ink);
+}
+.reading-en p + p {
+  margin-top: 1.4em;
+}
+
+/* 段号朱砂批注 */
+.para-no {
+  font-family: var(--font-mono);
+  color: var(--vermilion);
+  font-size: 13px;
+  margin-right: 0.75em;
+  user-select: none;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: var(--paper-deep);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--ink-3);
+  border: 3px solid var(--paper-deep);
+  border-radius: 5px;
+}
+
+/* 选中效果：朱砂底 */
+::selection {
+  background: rgba(192, 57, 43, 0.22);
+}
+
+/* 无障碍：减少动效 */
+@media (prefers-reduced-motion: reduce) {
+  .ink-in,
+  .seal-stamp,
+  .ink-line-draw {
+    animation: none !important;
+  }
+  html {
+    scroll-behavior: auto;
   }
 }
