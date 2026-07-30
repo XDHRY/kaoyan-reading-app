@@ -1,171 +1,30 @@
 import { useState } from "react";
 import { trpc } from "@/providers/trpc";
 import { BrushTitle, InkReveal, PaperCard, StatusDot } from "@/components/ink/decor";
+import { ModelManager } from "@/components/ModelManager";
 import { BINDING_ROLES } from "@contracts/types";
 
-type ChannelSafe = {
-  id: number;
-  name: string;
-  kind: "chat" | "image";
-  protocol: "openai" | "anthropic";
-  baseUrl: string;
-  apiKey: string;
-  models: string[];
-  enabled: boolean;
-  isDefault: boolean;
-};
-
-function ChannelCard({ ch, onEdit }: { ch: ChannelSafe; onEdit: () => void }) {
-  const utils = trpc.useUtils();
-  const [testResult, setTestResult] = useState<{ ok: boolean; detail: string } | null>(null);
-  const test = trpc.channel.test.useMutation({
-    onSuccess: (r) => setTestResult(r),
-    onError: (e) => setTestResult({ ok: false, detail: e.message }),
-  });
-  const fetchModels = trpc.channel.fetchModels.useMutation({
-    onSuccess: () => utils.channel.list.invalidate(),
-  });
-  const remove = trpc.channel.remove.useMutation({
-    onSuccess: () => utils.channel.list.invalidate(),
-  });
-
-  return (
-    <PaperCard className="p-5" frame={ch.isDefault}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-[17px]">{ch.name}</span>
-            <span className="meta-label border border-[var(--line)] px-1.5 py-0.5 rounded-[2px]">
-              {ch.protocol === "openai" ? "OpenAI" : "Anthropic"}
-            </span>
-            {ch.isDefault && <span className="text-[12px] text-[var(--vermilion)] font-bold">默认</span>}
-            {!ch.enabled && <span className="text-[12px] text-[var(--ink-3)]">已停用</span>}
-          </div>
-          <div className="text-[13px] text-[var(--ink-3)] mt-1 break-all">{ch.baseUrl}</div>
-          <div className="text-[13px] text-[var(--ink-3)] font-mono mt-0.5">{ch.apiKey}</div>
-        </div>
-        <StatusDot ok={testResult?.ok} warn={testResult ? !testResult.ok : undefined} />
-      </div>
-      <div className="text-[13px] text-[var(--ink-2)] mt-2">
-        {ch.models.length > 0 ? `${ch.models.length} 个模型：${ch.models.slice(0, 4).join("、")}${ch.models.length > 4 ? " …" : ""}` : "尚未拉取模型"}
-      </div>
-      {testResult && (
-        <div className={`text-[13px] mt-2 ${testResult.ok ? "text-[var(--bamboo)]" : "text-[var(--vermilion)]"}`}>
-          {testResult.detail}
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2 mt-4">
-        <button
-          onClick={() => { setTestResult(null); test.mutate({ id: ch.id }); }}
-          disabled={test.isPending}
-          className="px-3 py-1.5 text-[13px] border border-[var(--ink-2)] rounded-[2px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
-        >
-          {test.isPending ? "测试中…" : "测试连通"}
-        </button>
-        <button
-          onClick={() => fetchModels.mutate({ id: ch.id })}
-          disabled={fetchModels.isPending}
-          className="px-3 py-1.5 text-[13px] border border-[var(--ink-2)] rounded-[2px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
-        >
-          {fetchModels.isPending ? "拉取中…" : "拉取模型"}
-        </button>
-        <button onClick={onEdit} className="px-3 py-1.5 text-[13px] border border-[var(--ink-2)] rounded-[2px] hover:bg-[var(--paper-deep)]">
-          编辑
-        </button>
-        <button
-          onClick={() => { if (confirm(`确定删除渠道「${ch.name}」？`)) remove.mutate({ id: ch.id }); }}
-          className="px-3 py-1.5 text-[13px] border border-[var(--vermilion)] text-[var(--vermilion)] rounded-[2px] hover:bg-[var(--vermilion)]/10"
-        >
-          删除
-        </button>
-      </div>
-    </PaperCard>
-  );
-}
-
-function ChannelForm({
-  kind,
-  editing,
-  onClose,
-}: {
-  kind: "chat" | "image";
-  editing: ChannelSafe | null;
-  onClose: () => void;
-}) {
-  const utils = trpc.useUtils();
-  const [form, setForm] = useState({
-    name: editing?.name ?? "",
-    protocol: (editing?.protocol ?? "openai") as "openai" | "anthropic",
-    baseUrl: editing?.baseUrl ?? "",
-    apiKey: editing?.apiKey ?? "",
-    isDefault: editing?.isDefault ?? false,
-  });
-  const create = trpc.channel.create.useMutation({ onSuccess: () => { utils.channel.list.invalidate(); onClose(); } });
-  const update = trpc.channel.update.useMutation({ onSuccess: () => { utils.channel.list.invalidate(); onClose(); } });
-  const [error, setError] = useState("");
-
-  const submit = () => {
-    setError("");
-    const payload = { ...form, kind, models: editing?.models ?? [] };
-    if (editing) {
-      update.mutate({ id: editing.id, ...payload }, { onError: (e) => setError(e.message) });
-    } else {
-      create.mutate(payload, { onError: (e) => setError(e.message) });
-    }
-  };
-
-  const inputCls = "w-full bg-transparent border border-[var(--line)] rounded-[2px] px-3 py-2 text-[14px] outline-none focus:border-[var(--ink-2)]";
-
-  return (
-    <PaperCard frame className="p-5 mb-4">
-      <div className="font-bold text-[16px] mb-4">{editing ? "编辑渠道" : kind === "chat" ? "新增对话渠道" : "新增绘图渠道"}</div>
-      <div className="grid md:grid-cols-2 gap-3">
-        <input className={inputCls} placeholder="渠道名称，如：MMKG 中转站" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <select className={inputCls} value={form.protocol} onChange={(e) => setForm({ ...form, protocol: e.target.value as "openai" | "anthropic" })}>
-          <option value="openai">OpenAI 协议（/v1/chat/completions）</option>
-          <option value="anthropic">Anthropic 协议（/v1/messages）</option>
-        </select>
-        <input className={inputCls} placeholder="Base URL，如：https://code.mmkg.cloud" value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
-        <input className={inputCls} placeholder="API Key（编辑时留原掩码表示不修改）" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
-      </div>
-      {kind === "image" && form.protocol === "anthropic" && (
-        <p className="text-[13px] text-[#b98a2f] mt-2">△ Anthropic 协议不支持绘图，绘图渠道请选 OpenAI 协议</p>
-      )}
-      <label className="flex items-center gap-2 mt-3 text-[14px]">
-        <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
-        设为该类型默认渠道
-      </label>
-      {error && <p className="text-[13px] text-[var(--vermilion)] mt-2">{error}</p>}
-      <div className="flex gap-2 mt-4">
-        <button
-          onClick={submit}
-          disabled={create.isPending || update.isPending || !form.name || !form.baseUrl || !form.apiKey}
-          className="px-4 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] text-[14px] print-shadow disabled:opacity-40"
-        >
-          保存
-        </button>
-        <button onClick={onClose} className="px-4 py-2 border border-[var(--line)] rounded-[2px] text-[14px]">取消</button>
-      </div>
-    </PaperCard>
-  );
-}
+const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 
 function BindingsPanel() {
   const utils = trpc.useUtils();
   const { data: channels } = trpc.channel.list.useQuery();
   const { data: bindings } = trpc.channel.listBindings.useQuery();
-  const setBinding = trpc.channel.setBinding.useMutation({ onSuccess: () => utils.channel.listBindings.invalidate() });
+  const setBinding = trpc.channel.setBinding.useMutation({
+    onSuccess: () => utils.channel.listBindings.invalidate(),
+  });
 
   return (
     <PaperCard className="p-5">
-      <div className="font-bold text-[17px] mb-1">Agent 模型绑定</div>
+      <div className="font-bold text-[17px] mb-1">智能体模型绑定</div>
       <p className="text-[13px] text-[var(--ink-3)] mb-4">
-        每个 AI 角色可单独绑定不同渠道的不同模型——粗活用低配省钱，校验用顶配拉满。
+        每个 AI 角色可单独绑定不同渠道的不同模型，并可覆盖思考强度——粗活用低配省钱，校验用顶配拉满。
       </p>
       <div className="space-y-3">
         {BINDING_ROLES.map((r) => {
           const b = bindings?.find((x) => x.role === r.id);
           const chs = (channels ?? []).filter((c) => c.kind === r.kind && c.enabled);
+          const isChat = r.kind === "chat";
           return (
             <div key={r.id} className="flex flex-wrap items-center gap-3 py-2 border-b border-[var(--line)] last:border-b-0">
               <div className="w-40 shrink-0">
@@ -173,11 +32,13 @@ function BindingsPanel() {
                 <div className="meta-label">{r.id}</div>
               </div>
               <select
-                className="flex-1 min-w-[260px] bg-transparent border border-[var(--line)] rounded-[2px] px-2 py-1.5 text-[13.5px] outline-none cursor-pointer"
+                className="flex-1 min-w-[240px] bg-transparent border border-[var(--line)] rounded-[2px] px-2 py-1.5 text-[13.5px] outline-none cursor-pointer"
                 value={b ? `${b.channelId}::${b.model}` : ""}
                 onChange={(e) => {
                   const [cid, model] = e.target.value.split("::");
-                  if (cid && model) setBinding.mutate({ role: r.id, channelId: Number(cid), model });
+                  if (cid && model) {
+                    setBinding.mutate({ role: r.id, channelId: Number(cid), model, reasoningEffort: (b?.reasoningEffort ?? null) as (typeof EFFORTS)[number] | null });
+                  }
                 }}
               >
                 <option value="">跟随全局默认</option>
@@ -191,6 +52,28 @@ function BindingsPanel() {
                   </optgroup>
                 ))}
               </select>
+              {isChat && (
+                <select
+                  title="思考强度覆盖：跟随渠道默认或指定档位"
+                  className="w-[150px] bg-transparent border border-[var(--line)] rounded-[2px] px-2 py-1.5 text-[13px] outline-none cursor-pointer"
+                  value={b?.reasoningEffort ?? ""}
+                  disabled={!b}
+                  onChange={(e) => {
+                    if (!b) return;
+                    setBinding.mutate({
+                      role: r.id,
+                      channelId: b.channelId,
+                      model: b.model,
+                      reasoningEffort: (e.target.value || null) as (typeof EFFORTS)[number] | null,
+                    });
+                  }}
+                >
+                  <option value="">思考·跟随渠道</option>
+                  {EFFORTS.map((x) => (
+                    <option key={x} value={x}>思考·{x}</option>
+                  ))}
+                </select>
+              )}
             </div>
           );
         })}
@@ -199,73 +82,94 @@ function BindingsPanel() {
   );
 }
 
-export default function SettingsPage() {
-  const { data: channels } = trpc.channel.list.useQuery();
-  const [adding, setAdding] = useState<"chat" | "image" | null>(null);
-  const [editing, setEditing] = useState<ChannelSafe | null>(null);
+interface CheckReport {
+  channels: { id: number; name: string; kind: string; ok: boolean; detail: string }[];
+  roles: { role: string; ok: boolean; detail: string }[];
+}
 
-  const chatChannels = (channels ?? []).filter((c) => c.kind === "chat");
-  const imageChannels = (channels ?? []).filter((c) => c.kind === "image");
+const ROLE_ZH: Record<string, string> = {
+  default_chat: "默认对话", default_image: "默认绘图",
+  agent_structure: "结构分析师", agent_question: "审题官", agent_locator: "定位官",
+  agent_solver: "解题官", agent_reviewer: "校验官", agent_generator: "命题官",
+};
+
+function SelfCheckPanel() {
+  const [report, setReport] = useState<CheckReport | null>(null);
+  const selfCheck = trpc.channel.selfCheck.useMutation({ onSuccess: (r) => setReport(r as CheckReport) });
 
   return (
-    <div className="max-w-[900px] mx-auto">
+    <PaperCard className="p-5">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <div className="font-bold text-[17px]">一键自检</div>
+          <p className="text-[13px] text-[var(--ink-3)] mt-1">
+            并行测试全部渠道连通性，并用最小请求试跑每个智能体角色的绑定——开练前先来个体检。
+          </p>
+        </div>
+        <button
+          onClick={() => { setReport(null); selfCheck.mutate(); }}
+          disabled={selfCheck.isPending}
+          className="px-5 py-2.5 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[15px] disabled:opacity-50"
+        >
+          {selfCheck.isPending ? "体检中（约 1 分钟）…" : "开始自检"}
+        </button>
+      </div>
+      {report && (
+        <div className="mt-5 grid md:grid-cols-2 gap-5">
+          <div>
+            <div className="meta-label mb-2">渠道连通性</div>
+            <div className="space-y-1.5">
+              {report.channels.map((c) => (
+                <div key={c.id} className="flex items-center gap-2 text-[13.5px]">
+                  <StatusDot ok={c.ok} warn={!c.ok} />
+                  <span className="font-bold shrink-0">{c.name}</span>
+                  <span className={`truncate ${c.ok ? "text-[var(--ink-3)]" : "text-[var(--vermilion)]"}`}>{c.detail}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="meta-label mb-2">角色绑定试跑</div>
+            <div className="space-y-1.5">
+              {report.roles.map((r) => (
+                <div key={r.role} className="flex items-center gap-2 text-[13.5px]">
+                  <StatusDot ok={r.ok} warn={!r.ok} />
+                  <span className="font-bold shrink-0">{ROLE_ZH[r.role] ?? r.role}</span>
+                  <span className={`truncate ${r.ok ? "text-[var(--ink-3)]" : "text-[var(--vermilion)]"}`}>{r.detail}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </PaperCard>
+  );
+}
+
+export default function SettingsPage() {
+  return (
+    <div className="max-w-[960px] mx-auto">
       <InkReveal className="mb-8">
-        <div className="meta-label mb-2">CHANNELS · 聚合站式管理</div>
+        <div className="meta-label mb-2">CHANNELS · BINDINGS · HEALTH</div>
         <h1 className="text-[34px] font-black">
           <BrushTitle vermilion>设置中心</BrushTitle>
         </h1>
         <p className="text-[var(--ink-2)] mt-2 text-[15px]">
-          渠道永久入库保存，OpenAI / Anthropic 双协议；Key 只存服务端，前端仅显示掩码。
+          节点永久入库，OpenAI / Anthropic 双协议；Key 只存服务端，前端仅显示掩码。顶栏「模型」按钮可随时快捷管理。
         </p>
       </InkReveal>
 
-      {/* 对话渠道 */}
-      <InkReveal delay={100}>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[20px] font-bold">对话渠道</h2>
-          <button
-            onClick={() => { setAdding("chat"); setEditing(null); }}
-            className="px-3 py-1.5 text-[14px] bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow"
-          >
-            + 新增对话渠道
-          </button>
-        </div>
-        {(adding === "chat" || (editing && editing.kind === "chat")) && (
-          <ChannelForm kind="chat" editing={editing} onClose={() => { setAdding(null); setEditing(null); }} />
-        )}
-        <div className="space-y-3 mb-10">
-          {chatChannels.map((c) => (
-            <ChannelCard key={c.id} ch={c} onEdit={() => { setEditing(c); setAdding(null); }} />
-          ))}
-          {chatChannels.length === 0 && <p className="text-[var(--ink-3)] text-[14px]">暂无对话渠道</p>}
-        </div>
+      <InkReveal delay={80}>
+        <h2 className="text-[20px] font-bold mb-3">API 节点</h2>
+        <ModelManager />
       </InkReveal>
 
-      {/* 绘图渠道 */}
-      <InkReveal delay={150}>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[20px] font-bold">绘图渠道</h2>
-          <button
-            onClick={() => { setAdding("image"); setEditing(null); }}
-            className="px-3 py-1.5 text-[14px] bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow"
-          >
-            + 新增绘图渠道
-          </button>
-        </div>
-        {(adding === "image" || (editing && editing.kind === "image")) && (
-          <ChannelForm kind="image" editing={editing} onClose={() => { setAdding(null); setEditing(null); }} />
-        )}
-        <div className="space-y-3 mb-10">
-          {imageChannels.map((c) => (
-            <ChannelCard key={c.id} ch={c} onEdit={() => { setEditing(c); setAdding(null); }} />
-          ))}
-          {imageChannels.length === 0 && <p className="text-[var(--ink-3)] text-[14px]">暂无绘图渠道</p>}
-        </div>
-      </InkReveal>
-
-      {/* 绑定 */}
-      <InkReveal delay={200}>
+      <InkReveal delay={140} className="mt-10">
         <BindingsPanel />
+      </InkReveal>
+
+      <InkReveal delay={200} className="mt-6">
+        <SelfCheckPanel />
       </InkReveal>
     </div>
   );

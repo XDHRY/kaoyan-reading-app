@@ -1,8 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useParams, Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { StepSeal, Seal } from "@/components/ink/Seal";
 import { PaperCard, StatusDot } from "@/components/ink/decor";
+import { ClickableText } from "@/components/ClickableText";
+import { buildAnalysisMarkdown, downloadMarkdown } from "@/lib/exportMarkdown";
+import { useUser } from "@/hooks/useUser";
 import { SOP_STEPS } from "@contracts/types";
 
 type Stage = "idle" | "answering" | "structure" | "question" | "locate" | "solve" | "done" | "error";
@@ -39,11 +42,30 @@ const QTYPE_ZH: Record<string, string> = {
   viewpoint: "观点题", detail: "细节题", infer: "推断题", main: "主旨题", unknown: "待判定",
 };
 
+interface VocabPop {
+  word: string;
+  x: number;
+  y: number;
+  loading: boolean;
+  zh?: string;
+  contextZh?: string;
+  error?: string;
+}
+
+interface AnalysisRow {
+  id: number;
+  passageId: number;
+  payload: Record<string, unknown>;
+  modelUsed: string;
+  createdAt: Date;
+}
+
 export default function PracticePage() {
   const { id } = useParams<{ id: string }>();
   const passageId = Number(id);
   const { data, isLoading } = trpc.passage.detail.useQuery({ id: passageId });
   const utils = trpc.useUtils();
+  const { user } = useUser();
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [stage, setStage] = useState<Stage>("idle");
@@ -57,12 +79,35 @@ export default function PracticePage() {
   const [verdicts, setVerdicts] = useState<Record<string, boolean>>({});
   const [modelsUsed, setModelsUsed] = useState<string[]>([]);
   const [showStructure, setShowStructure] = useState(false);
+  const [elapsed, setElapsed] = useState<Record<string, number>>({});
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyModel, setHistoryModel] = useState("");
+  const [pop, setPop] = useState<VocabPop | null>(null);
+  const startTimeRef = useRef<number>(Date.now());
+  const articleRef = useRef<HTMLDivElement>(null);
 
   const analyzeStructure = trpc.agent.analyzeStructure.useMutation();
   const analyzeQuestions = trpc.agent.analyzeQuestions.useMutation();
   const locate = trpc.agent.locate.useMutation();
   const solve = trpc.agent.solve.useMutation();
   const saveResult = trpc.agent.saveResult.useMutation();
+  const lookup = trpc.vocab.lookup.useMutation();
+
+  // 生词本（用于文内高亮已收词）
+  const { data: vocabRows, refetch: refetchVocab } = trpc.vocab.list.useQuery(
+    { userId: user?.id ?? 0 },
+    { enabled: !!user },
+  );
+  const inBook = useMemo(
+    () => new Set(((vocabRows ?? []) as { word: string }[]).map((v) => v.word)),
+    [vocabRows],
+  );
+
+  // 解析历史
+  const { data: historyRows } = trpc.agent.analysisList.useQuery(
+    { passageId },
+    { enabled: historyOpen },
+  );
 
   const allAnswered = (data?.questions ?? []).every((q) => answers[String(q.id)]);
   const running = ["structure", "question", "locate", "solve"].includes(stage);
@@ -78,23 +123,31 @@ export default function PracticePage() {
     setStageNote("");
     setTrace([]);
     setVerdicts({});
+    setElapsed({});
     const models: string[] = [];
     try {
+      let t0 = Date.now();
       setStage("structure");
       const s = await analyzeStructure.mutateAsync({ passageId });
       setStructure(s.structure as Record<string, unknown>);
       models.push(`结构:${s.model}`);
+      setElapsed((m) => ({ ...m, structure: Math.round((Date.now() - t0) / 1000) }));
 
+      t0 = Date.now();
       setStage("question");
       const qa = await analyzeQuestions.mutateAsync({ passageId });
       setQAnalysis(qa.items as QAItem[]);
       models.push(`审题:${qa.model}`);
+      setElapsed((m) => ({ ...m, question: Math.round((Date.now() - t0) / 1000) }));
 
+      t0 = Date.now();
       setStage("locate");
       const lc = await locate.mutateAsync({ passageId, questionAnalysis: qa.items as Record<string, unknown>[] });
       setLocateResult(lc.items as LocateItem[]);
       models.push(`定位:${lc.model}`);
+      setElapsed((m) => ({ ...m, locate: Math.round((Date.now() - t0) / 1000) }));
 
+      t0 = Date.now();
       setStage("solve");
       const sv = await solve.mutateAsync({
         passageId,
@@ -109,6 +162,7 @@ export default function PracticePage() {
       setVerdicts(sv.verdicts);
       models.push(`解题:${sv.model}`);
       setModelsUsed(models);
+      setElapsed((m) => ({ ...m, solve: Math.round((Date.now() - t0) / 1000) }));
 
       await saveResult.mutateAsync({
         passageId,
@@ -120,14 +174,79 @@ export default function PracticePage() {
           review: sv.review,
         },
         modelUsed: models.join(" | "),
+        userId: user?.id,
         answers,
         verdicts: sv.verdicts,
+        solvedItems: (sv.solved as SolveItem[]).map((x) => ({ qNo: x.qNo, answer: x.answer })),
+        durationSec: Math.round((Date.now() - startTimeRef.current) / 1000),
       });
       utils.agent.stats.invalidate();
+      utils.wrong.list.invalidate();
       setStage("done");
     } catch (e) {
       setStage("error");
       setStageNote(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** 点词查词 */
+  async function onWordClick(word: string, e: React.MouseEvent) {
+    if (!user || !articleRef.current) return;
+    const rect = articleRef.current.getBoundingClientRect();
+    const x = Math.min(e.clientX - rect.left, rect.width - 310);
+    const y = e.clientY - rect.top + 14;
+    setPop({ word, x, y, loading: true });
+    try {
+      const r = await lookup.mutateAsync({ userId: user.id, word, passageId });
+      const ctx = (r.item?.context ?? "") as string;
+      const ctxZh = ctx.includes("\n译：") ? ctx.split("\n译：")[1] : "";
+      setPop({ word, x, y, loading: false, zh: r.item?.zh ?? "", contextZh: ctxZh });
+      refetchVocab();
+    } catch (err) {
+      setPop({ word, x, y, loading: false, error: err instanceof Error ? err.message : "查词失败" });
+    }
+  }
+
+  /** 载入历史解析 */
+  function loadHistory(row: AnalysisRow) {
+    const p = row.payload as {
+      structure?: Record<string, unknown>;
+      questionAnalysis?: QAItem[];
+      locateResult?: LocateItem[];
+      solved?: SolveItem[];
+      review?: Record<string, unknown>;
+    };
+    setStructure(p.structure ?? null);
+    setQAnalysis(p.questionAnalysis ?? []);
+    setLocateResult(p.locateResult ?? []);
+    setSolved(p.solved ?? []);
+    setReview(p.review ?? null);
+    setTrace([]);
+    setVerdicts({});
+    setHistoryModel(row.modelUsed);
+    setStage("done");
+    setHistoryOpen(false);
+  }
+
+  /** 导出 Markdown */
+  function exportMd(copyOnly: boolean) {
+    if (!data) return;
+    const md = buildAnalysisMarkdown({
+      title: `${data.passage.year} 年英语一 Text ${data.passage.textNo}`,
+      paragraphs: data.passage.paragraphs,
+      structure,
+      questionAnalysis: qAnalysis,
+      locateResult,
+      solved,
+      review,
+      modelUsed: modelsUsed.join(" | ") || historyModel,
+    });
+    if (copyOnly) {
+      navigator.clipboard.writeText(md);
+      setStageNote("已复制到剪贴板");
+      setTimeout(() => setStageNote(""), 2500);
+    } else {
+      downloadMarkdown(`${data.passage.year}英语一Text${data.passage.textNo}-解析.md`, md);
     }
   }
 
@@ -146,12 +265,41 @@ export default function PracticePage() {
             {passage.year} 年 · 英语一 · Text {passage.textNo}
           </h1>
         </div>
-        <div className="flex items-center gap-2 text-[13px] text-[var(--ink-3)]">
+        <div className="flex items-center gap-3 text-[13px] text-[var(--ink-3)]">
           <StatusDot ok={passage.verifyStatus === "verified"} warn={passage.verifyStatus !== "verified"} />
           {passage.verifyStatus === "verified" ? "双源校验一致" : "单源语料"}
-          {passage.verifyNote && <span title={passage.verifyNote}>（{passage.verifyNote.slice(0, 24)}…）</span>}
+          <button
+            onClick={() => setHistoryOpen(!historyOpen)}
+            className="px-3 py-1.5 border border-[var(--line)] rounded-[2px] text-[13px] hover:border-[var(--ink-2)] text-[var(--ink-2)]"
+          >
+            解析历史
+          </button>
         </div>
       </div>
+
+      {/* 解析历史抽屉 */}
+      {historyOpen && (
+        <PaperCard className="mb-6 p-5">
+          <div className="meta-label mb-3">本篇解析档案 · ANALYSIS ARCHIVE</div>
+          {((historyRows ?? []) as AnalysisRow[]).length === 0 && (
+            <p className="text-[14px] text-[var(--ink-3)]">还没有存档——交卷解析一次即自动入档。</p>
+          )}
+          <div className="space-y-2">
+            {((historyRows ?? []) as AnalysisRow[]).map((row) => (
+              <div key={row.id} className="flex items-center gap-3 flex-wrap border border-[var(--line)] px-3 py-2 rounded-[2px]">
+                <span className="text-[13px] font-mono">{new Date(row.createdAt).toLocaleString("zh-CN")}</span>
+                <span className="text-[12px] text-[var(--ink-3)] flex-1 truncate">{row.modelUsed}</span>
+                <button
+                  onClick={() => loadHistory(row)}
+                  className="text-[13px] text-[var(--vermilion)] underline underline-offset-4"
+                >
+                  载入查看
+                </button>
+              </div>
+            ))}
+          </div>
+        </PaperCard>
+      )}
 
       <div className="grid lg:grid-cols-[220px_1fr] gap-6">
         {/* SOP 步骤侧栏 */}
@@ -202,16 +350,35 @@ export default function PracticePage() {
         {/* 主区：文章 + 题目 */}
         <div className="grid xl:grid-cols-[3fr_2fr] gap-8 min-w-0">
           {/* 文章 */}
+          <div className="relative h-fit" ref={articleRef}>
           <PaperCard className="p-6 md:p-8 h-fit">
-            <div className="meta-label mb-5">PASSAGE · 全文（已标段）</div>
-            <div className="reading-en">
+            <div className="meta-label mb-5">PASSAGE · 全文（已标段 · 点单词可查词入册）</div>
+            <div className="reading-en" onClick={() => pop && setPop(null)}>
               {passage.paragraphs.map((p, i) => (
                 <p key={i}>
                   <span className="para-no">[{i + 1}]</span>
-                  {p}
+                  <ClickableText text={p} inBook={inBook} onWord={onWordClick} />
                 </p>
               ))}
             </div>
+            {/* 查词气泡 */}
+            {pop && (
+              <div className="vocab-pop" style={{ left: pop.x, top: pop.y }} onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-baseline justify-between">
+                  <span className="pop-word">{pop.word}</span>
+                  <button className="text-[16px] px-1" onClick={() => setPop(null)}>×</button>
+                </div>
+                {pop.loading && <p className="text-[13px] text-[var(--ink-3)] mt-2">查阅中…</p>}
+                {pop.error && <p className="text-[13px] text-[var(--vermilion)] mt-2">{pop.error}</p>}
+                {!pop.loading && !pop.error && (
+                  <>
+                    <p className="text-[15px] mt-2 text-[var(--vermilion)] font-bold">{pop.zh}</p>
+                    {pop.contextZh && <p className="text-[12.5px] text-[var(--ink-3)] mt-2 leading-relaxed">{pop.contextZh}</p>}
+                    <p className="text-[12px] text-[var(--bamboo)] mt-2">✓ 已自动收入生词本</p>
+                  </>
+                )}
+              </div>
+            )}
             {stage === "done" && structure && (
               <div className="mt-8 pt-6 border-t border-[var(--line)]">
                 <button
@@ -242,6 +409,7 @@ export default function PracticePage() {
               </div>
             )}
           </PaperCard>
+          </div>
 
           {/* 题目区 */}
           <div className="space-y-5 min-w-0">
@@ -367,15 +535,27 @@ export default function PracticePage() {
                 <div>
                   <Seal size={72} seed={`run-${stage}`} center="析" animate />
                   <p className="mt-3 font-bold text-[16px]">{STAGE_LABEL[stage]?.label}……</p>
-                  <p className="text-[13px] text-[var(--ink-3)] mt-1">AI 教练正在按 SOP 逐步工作，请稍候</p>
+                  <div className="text-[12px] text-[var(--ink-3)] mt-2 space-y-0.5">
+                    {Object.entries(STAGE_LABEL).map(([k, v]) => (
+                      <div key={k} className={elapsed[k] !== undefined ? "" : k === stage ? "text-[var(--vermilion)]" : "opacity-40"}>
+                        {elapsed[k] !== undefined ? `✓ ${v.label.split(" · ")[0]}（${elapsed[k]}s）` : k === stage ? `▸ ${v.label.split(" · ")[0]} 进行中` : `○ ${v.label.split(" · ")[0]}`}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : stage === "done" ? (
                 <div>
                   <p className="font-bold text-[17px] mb-1">
-                    本次得分：
-                    <span className="text-[var(--vermilion)] text-[24px] mx-1">
-                      {Object.values(verdicts).filter(Boolean).length} / {questions.length}
-                    </span>
+                    {Object.keys(verdicts).length > 0 ? (
+                      <>
+                        本次得分：
+                        <span className="text-[var(--vermilion)] text-[24px] mx-1">
+                          {Object.values(verdicts).filter(Boolean).length} / {questions.length}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[15px] text-[var(--ink-2)]">历史解析回看{historyModel ? ` · ${historyModel.split(" | ")[0]}` : ""}</span>
+                    )}
                   </p>
                   {review && (
                     <p className="text-[13.5px] text-[var(--ink-2)] mb-2">
@@ -389,13 +569,27 @@ export default function PracticePage() {
                       ))}
                     </div>
                   )}
-                  <button
-                    onClick={() => { setStage("idle"); setAnswers({}); setSolved([]); setQAnalysis([]); setLocateResult([]); setStructure(null); setVerdicts({}); setTrace([]); }}
-                    className="px-5 py-2 border border-[var(--ink)] rounded-[2px] text-[15px] hover:bg-[var(--paper-deep)] mr-3"
-                  >
-                    再做一遍
-                  </button>
-                  <Link to="/library" className="text-[var(--vermilion)] font-bold">回真题库 →</Link>
+                  <div className="flex items-center justify-center gap-3 flex-wrap">
+                    <button
+                      onClick={() => { setStage("idle"); setAnswers({}); setSolved([]); setQAnalysis([]); setLocateResult([]); setStructure(null); setVerdicts({}); setTrace([]); setHistoryModel(""); startTimeRef.current = Date.now(); }}
+                      className="px-5 py-2 border border-[var(--ink)] rounded-[2px] text-[15px] hover:bg-[var(--paper-deep)]"
+                    >
+                      再做一遍
+                    </button>
+                    <button
+                      onClick={() => exportMd(false)}
+                      className="px-4 py-2 border border-[var(--line)] rounded-[2px] text-[14px] hover:border-[var(--ink-2)]"
+                    >
+                      导出 .md
+                    </button>
+                    <button
+                      onClick={() => exportMd(true)}
+                      className="px-4 py-2 border border-[var(--line)] rounded-[2px] text-[14px] hover:border-[var(--ink-2)]"
+                    >
+                      复制全文
+                    </button>
+                    <Link to="/library" className="text-[var(--vermilion)] font-bold text-[15px]">回真题库 →</Link>
+                  </div>
                 </div>
               ) : (
                 <div>

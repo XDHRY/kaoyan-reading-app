@@ -2,7 +2,7 @@ import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { channels, bindings } from "@db/schema";
+import { channels, bindings, type Channel, type ChannelConfig } from "@db/schema";
 import { callChat, callImage, listModels, testChannel, filterModelsByKind } from "./llm/client";
 
 /** key 脱敏：只回前端掩码 */
@@ -14,6 +14,16 @@ function mask(key: string): string {
 function toSafe<T extends { apiKey: string }>(c: T) {
   return { ...c, apiKey: mask(c.apiKey) };
 }
+
+const effortEnum = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
+
+const configSchema = z.object({
+  temperature: z.number().min(0).max(2).optional(),
+  maxTokens: z.number().int().positive().optional(),
+  timeoutSec: z.number().int().positive().max(600).optional(),
+  retries: z.number().int().min(0).max(5).optional(),
+  extraParams: z.record(z.string(), z.unknown()).optional(),
+});
 
 export const channelRouter = createRouter({
   /** 渠道列表（key 已脱敏） */
@@ -33,6 +43,8 @@ export const channelRouter = createRouter({
         baseUrl: z.string().url(),
         apiKey: z.string().min(1),
         models: z.array(z.string()).default([]),
+        reasoningEffort: effortEnum.nullable().optional(),
+        config: configSchema.nullable().optional(),
         isDefault: z.boolean().default(false),
       }),
     )
@@ -41,7 +53,11 @@ export const channelRouter = createRouter({
       if (input.isDefault) {
         await db.update(channels).set({ isDefault: false }).where(eq(channels.kind, input.kind));
       }
-      const [{ id }] = await db.insert(channels).values(input).$returningId();
+      const [{ id }] = await db.insert(channels).values({
+        ...input,
+        reasoningEffort: input.reasoningEffort ?? null,
+        config: input.config ?? null,
+      }).$returningId();
       const row = await db.query.channels.findFirst({ where: eq(channels.id, id) });
       return row ? toSafe(row) : null;
     }),
@@ -56,6 +72,8 @@ export const channelRouter = createRouter({
         baseUrl: z.string().url().optional(),
         apiKey: z.string().optional(),
         models: z.array(z.string()).optional(),
+        reasoningEffort: effortEnum.nullable().optional(),
+        config: configSchema.nullable().optional(),
         enabled: z.boolean().optional(),
         isDefault: z.boolean().optional(),
       }),
@@ -99,6 +117,18 @@ export const channelRouter = createRouter({
       return { models };
     }),
 
+  /** 手动追加模型名（Anthropic 等无列表接口的协议用） */
+  addModel: publicQuery
+    .input(z.object({ id: z.number(), model: z.string().min(1).max(128) }))
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      const ch = await db.query.channels.findFirst({ where: eq(channels.id, input.id) });
+      if (!ch) throw new Error("渠道不存在");
+      const models = Array.from(new Set([...ch.models, input.model.trim()])).sort();
+      await db.update(channels).set({ models }).where(eq(channels.id, ch.id));
+      return { models };
+    }),
+
   /** 连通性测试 */
   test: publicQuery
     .input(z.object({ id: z.number(), model: z.string().optional() }))
@@ -109,21 +139,69 @@ export const channelRouter = createRouter({
       return testChannel(ch, input.model);
     }),
 
+  /** 一键自检：全部渠道连通性 + 各角色绑定最小试跑 */
+  selfCheck: publicQuery.mutation(async () => {
+    const db = getDb();
+    const allChannels = await db.select().from(channels);
+    const channelResults: { id: number; name: string; kind: string; ok: boolean; detail: string }[] = [];
+    for (const ch of allChannels) {
+      if (!ch.enabled) {
+        channelResults.push({ id: ch.id, name: ch.name, kind: ch.kind, ok: false, detail: "已停用" });
+        continue;
+      }
+      const r = await testChannel(ch);
+      channelResults.push({ id: ch.id, name: ch.name, kind: ch.kind, ok: r.ok, detail: r.detail });
+    }
+    const roles = ["default_chat", "default_image", "agent_structure", "agent_question", "agent_locator", "agent_solver", "agent_reviewer", "agent_generator"];
+    const roleResults: { role: string; ok: boolean; detail: string }[] = [];
+    for (const role of roles) {
+      const kind = role === "default_image" ? "image" : "chat";
+      const resolved = await resolveBinding(role, kind);
+      if (!resolved) {
+        roleResults.push({ role, ok: false, detail: "无可用绑定" });
+        continue;
+      }
+      if (kind === "image") {
+        roleResults.push({ role, ok: true, detail: `${resolved.channel.name} · ${resolved.model}（绘图不试跑）` });
+        continue;
+      }
+      try {
+        const r = await callChat(resolved.channel, resolved.model, [{ role: "user", content: "ping" }], {
+          maxTokens: 16,
+          reasoningEffort: resolved.reasoningEffort,
+        });
+        roleResults.push({ role, ok: true, detail: `${resolved.channel.name} · ${r.model} 正常` });
+      } catch (e) {
+        roleResults.push({ role, ok: false, detail: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+      }
+    }
+    return { channels: channelResults, roles: roleResults };
+  }),
+
   /** 绑定列表 */
   listBindings: publicQuery.query(async () => {
     const db = getDb();
     return db.select().from(bindings);
   }),
 
-  /** 设置绑定 */
+  /** 设置绑定（reasoningEffort 为角色覆盖值，null=跟随渠道） */
   setBinding: publicQuery
-    .input(z.object({ role: z.string(), channelId: z.number(), model: z.string().min(1) }))
+    .input(
+      z.object({
+        role: z.string(),
+        channelId: z.number(),
+        model: z.string().min(1),
+        reasoningEffort: effortEnum.nullable().optional(),
+      }),
+    )
     .mutation(async ({ input }) => {
       const db = getDb();
       await db
         .insert(bindings)
-        .values(input)
-        .onDuplicateKeyUpdate({ set: { channelId: input.channelId, model: input.model } });
+        .values({ ...input, reasoningEffort: input.reasoningEffort ?? null })
+        .onDuplicateKeyUpdate({
+          set: { channelId: input.channelId, model: input.model, reasoningEffort: input.reasoningEffort ?? null },
+        });
       return { ok: true };
     }),
 
@@ -132,30 +210,43 @@ export const channelRouter = createRouter({
     .input(z.object({ role: z.string(), kind: z.enum(["chat", "image"]).default("chat") }))
     .query(async ({ input }) => {
       const resolved = await resolveBinding(input.role, input.kind);
-      return resolved ? { ...toSafe(resolved.channel), model: resolved.model } : null;
+      return resolved
+        ? { ...toSafe(resolved.channel), model: resolved.model, reasoningEffort: resolved.reasoningEffort }
+        : null;
     }),
 });
 
+export interface ResolvedBinding {
+  channel: Channel;
+  model: string;
+  /** 三级回落后的思考强度：角色覆盖 → 渠道默认 → undefined（不发送） */
+  reasoningEffort?: string;
+}
+
 /** 内部：角色 → 渠道 + 模型，回退顺序：角色绑定 → 类型默认 → 任意可用渠道 */
-export async function resolveBinding(
-  role: string,
-  kind: "chat" | "image",
-): Promise<{ channel: typeof channels.$inferSelect; model: string } | null> {
+export async function resolveBinding(role: string, kind: "chat" | "image"): Promise<ResolvedBinding | null> {
   const db = getDb();
   const b = await db.query.bindings.findFirst({ where: eq(bindings.role, role) });
   if (b) {
     const ch = await db.query.channels.findFirst({ where: eq(channels.id, b.channelId) });
-    if (ch?.enabled) return { channel: ch, model: b.model };
+    if (ch?.enabled) {
+      return { channel: ch, model: b.model, reasoningEffort: b.reasoningEffort ?? ch.reasoningEffort ?? undefined };
+    }
   }
   const fallbackRole = kind === "chat" ? "default_chat" : "default_image";
   const fb = await db.query.bindings.findFirst({ where: eq(bindings.role, fallbackRole) });
   if (fb) {
     const ch = await db.query.channels.findFirst({ where: eq(channels.id, fb.channelId) });
-    if (ch?.enabled) return { channel: ch, model: fb.model };
+    if (ch?.enabled) {
+      return { channel: ch, model: fb.model, reasoningEffort: fb.reasoningEffort ?? ch.reasoningEffort ?? undefined };
+    }
   }
   const anyCh = (await db.select().from(channels).where(eq(channels.kind, kind))).find((c) => c.enabled);
-  if (anyCh?.models.length) return { channel: anyCh, model: anyCh.models[0] };
+  if (anyCh?.models.length) {
+    return { channel: anyCh, model: anyCh.models[0], reasoningEffort: anyCh.reasoningEffort ?? undefined };
+  }
   return null;
 }
 
 export { callChat, callImage };
+export type { ChannelConfig };

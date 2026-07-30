@@ -2,7 +2,7 @@ import { z } from "zod";
 import { eq, asc, desc } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { passages, questions, analyses, practiceRecords, generatedSets, knowledgeCards } from "@db/schema";
+import { passages, questions, analyses, practiceRecords, generatedSets, knowledgeCards, wrongItems } from "@db/schema";
 import { callChat, resolveBinding } from "./channelRouter";
 import { getActivePrompt } from "./contentRouter";
 import type { ChatMessage } from "./llm/client";
@@ -20,7 +20,10 @@ async function chatJson<T>(
     { role: "system", content: system + "\n\n只输出合法 JSON，不要输出任何其他文字、解释或代码块标记。" },
     { role: "user", content: user },
   ];
-  const result = await callChat(resolved.channel, resolved.model, messages, { maxTokens: opts.maxTokens ?? 8192 });
+  const result = await callChat(resolved.channel, resolved.model, messages, {
+    maxTokens: opts.maxTokens ?? 8192,
+    reasoningEffort: resolved.reasoningEffort,
+  });
   const text = result.content.trim().replace(/^```(?:json)?|```$/g, "").trim();
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -84,7 +87,8 @@ const FALLBACK_PROMPTS: Record<string, string> = {
 错误项类型：正反混淆/偷换概念/答非所问/无中生有/过于绝对。
 输出 JSON：{"items": [{"qNo": 题号, "answer": "A/B/C/D", "answerFeature": "正确项特征（同义改写等）", "answerZh": "正确选项汉语翻译", "evidence": "原文证据句", "evidenceZh": "证据句汉语翻译", "options": [{"label": "A", "verdict": "对/错", "flawType": "错误类型或空", "analysis": "逐项分析（中文，60字内）"}], "reasoning": "解题完整思路（中文，150字内）"}]}`,
   agent_reviewer: `你是考研英语阅读的校验官。任务：复核审题、定位、解题三个环节。
-检查点：1) 题型判定是否符合标志词；2) 定位句是否与题干真正对应、范围是否符合题型规则；3) 答案在原文是否有明确证据；4) 干扰项分析是否成立；5) 表达是否零基础小白能看懂、英文术语是否都附了中文翻译。
+检查点：1) 题型判定是否符合标志词；2) 定位句是否与题干真正对应、范围是否符合题型规则；3) 答案在原文是否有明确证据；4) 干扰项分析是否成立；5) 中文讲解部分零基础小白能否看懂。
+注意：定位词、题型标志词、定位句本身必须是英文原文，这是规则，不得以此为由打回。只有"讲解性文字"里的英文术语才要求附中文翻译。
 输出 JSON：{"pass": true或false, "issues": [{"qNo": 题号或0, "stage": "question/locate/solve", "problem": "问题描述", "fix": "修正建议"}], "comment": "总评（中文，100字内）"}
 标准严格：证据不足、方法用错、小白看不懂，都必须打回。`,
   agent_generator: `你是考研英语阅读的命题官。任务：仿考研英语一阅读风格命题。
@@ -215,15 +219,20 @@ export const agentRouter = createRouter({
       };
     }),
 
-  /** 保存解析产物 + 做题记录 */
+  /** 保存解析产物 + 做题记录（含错题自动入册） */
   saveResult: publicQuery
     .input(
       z.object({
         passageId: z.number(),
         payload: z.record(z.string(), z.unknown()),
         modelUsed: z.string(),
+        userId: z.number().optional(),
         answers: z.record(z.string(), z.string()).optional(),
         verdicts: z.record(z.string(), z.boolean()).optional(),
+        /** AI 解题结果，用于错题入册取正确答案与题型 */
+        solvedItems: z
+          .array(z.object({ qNo: z.number(), answer: z.string(), qType: z.string().optional() }))
+          .optional(),
         durationSec: z.number().optional(),
       }),
     )
@@ -236,11 +245,48 @@ export const agentRouter = createRouter({
       });
       if (input.answers) {
         await db.insert(practiceRecords).values({
+          userId: input.userId ?? null,
+          source: "exam",
           passageId: input.passageId,
           answers: input.answers,
           verdicts: input.verdicts ?? null,
           durationSec: input.durationSec ?? null,
         });
+        // 错题自动入册（同一用户同一题只留最新一条）
+        if (input.userId && input.verdicts) {
+          const qs = await db.select().from(questions).where(eq(questions.passageId, input.passageId));
+          for (const q of qs) {
+            const mine = input.answers[String(q.id)];
+            const ok = input.verdicts[String(q.id)];
+            if (!mine || ok !== false) continue;
+            const solved = input.solvedItems?.find((s) => s.qNo === q.qNo);
+            const correctAnswer = solved?.answer ?? q.answer ?? "";
+            if (!correctAnswer) continue;
+            const existing = await db.query.wrongItems.findFirst({
+              where: (t, { and, eq: e }) =>
+                and(e(t.userId, input.userId!), e(t.source, "exam"), e(t.questionId, q.id)),
+            });
+            if (existing) {
+              await db
+                .update(wrongItems)
+                .set({ myAnswer: mine, correctAnswer, mastered: false })
+                .where(eq(wrongItems.id, existing.id));
+            } else {
+              await db.insert(wrongItems).values({
+                userId: input.userId,
+                source: "exam",
+                refId: input.passageId,
+                questionId: q.id,
+                qNo: q.qNo,
+                qType: q.qType,
+                stem: q.stem,
+                options: q.options,
+                correctAnswer,
+                myAnswer: mine,
+              });
+            }
+          }
+        }
       }
       return { ok: true };
     }),
@@ -255,12 +301,15 @@ export const agentRouter = createRouter({
       .orderBy(desc(analyses.createdAt));
   }),
 
-  /** 学习统计（仪表盘） */
-  stats: publicQuery.query(async () => {
+  /** 学习统计（仪表盘 + 统计页四图） */
+  stats: publicQuery.input(z.object({ userId: z.number().optional() }).optional()).query(async ({ input }) => {
     const db = getDb();
-    const records = await db.select().from(practiceRecords).orderBy(desc(practiceRecords.createdAt));
+    const userId = input?.userId;
+    const all = await db.select().from(practiceRecords).orderBy(desc(practiceRecords.createdAt));
+    const records = userId ? all.filter((r) => r.userId === userId) : all;
+    const examRecords = records.filter((r) => r.source === "exam");
     const allPassages = await db.select().from(passages);
-    const doneSet = new Set(records.map((r) => r.passageId));
+    const doneSet = new Set(examRecords.map((r) => r.passageId));
     let correct = 0;
     let total = 0;
     for (const r of records) {
@@ -280,6 +329,82 @@ export const agentRouter = createRouter({
       else break;
     }
     const last = records[0] ?? null;
+
+    // —— 趋势序列：按日期聚合正确率 ——
+    const byDay = new Map<string, { c: number; t: number; durationSec: number; passages: Set<number> }>();
+    for (const r of records) {
+      const day = r.createdAt.toISOString().slice(0, 10);
+      if (!byDay.has(day)) byDay.set(day, { c: 0, t: 0, durationSec: 0, passages: new Set() });
+      const agg = byDay.get(day)!;
+      agg.passages.add(r.passageId);
+      agg.durationSec += r.durationSec ?? 0;
+      if (r.verdicts) {
+        for (const v of Object.values(r.verdicts)) {
+          agg.t++;
+          if (v) agg.c++;
+        }
+      }
+    }
+    const trend = Array.from(byDay.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([day, a]) => ({ day, accuracy: a.t > 0 ? Math.round((a.c / a.t) * 100) : 0, questions: a.t }));
+    const calendar = Array.from(byDay.entries()).map(([day, a]) => ({
+      day,
+      passages: a.passages.size,
+      minutes: Math.round(a.durationSec / 60),
+    }));
+
+    // —— 八题型掌握矩阵 ——
+    const qs = await db.select().from(questions);
+    const qTypeById = new Map(qs.map((q) => [q.id, q.qType]));
+    const typeAgg = new Map<string, { c: number; t: number }>();
+    for (const r of records) {
+      if (!r.verdicts) continue;
+      for (const [qid, v] of Object.entries(r.verdicts)) {
+        const qt = qTypeById.get(Number(qid)) ?? "unknown";
+        if (!typeAgg.has(qt)) typeAgg.set(qt, { c: 0, t: 0 });
+        const a = typeAgg.get(qt)!;
+        a.t++;
+        if (v) a.c++;
+      }
+    }
+    const byType = Array.from(typeAgg.entries()).map(([qType, a]) => ({
+      qType,
+      total: a.t,
+      accuracy: a.t > 0 ? Math.round((a.c / a.t) * 100) : 0,
+    }));
+
+    // —— 17 年进度矩阵 ——
+    const yearMap = new Map<number, { done: Set<number>; c: number; t: number }>();
+    for (const p of allPassages) {
+      if (!yearMap.has(p.year)) yearMap.set(p.year, { done: new Set(), c: 0, t: 0 });
+    }
+    for (const r of examRecords) {
+      const p = allPassages.find((x) => x.id === r.passageId);
+      if (!p) continue;
+      const agg = yearMap.get(p.year)!;
+      agg.done.add(r.passageId);
+      if (r.verdicts) {
+        for (const v of Object.values(r.verdicts)) {
+          agg.t++;
+          if (v) agg.c++;
+        }
+      }
+    }
+    const byYear = Array.from(yearMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([year, a]) => ({
+        year,
+        done: a.done.size,
+        accuracy: a.t > 0 ? Math.round((a.c / a.t) * 100) : 0,
+      }));
+
+    // 错题掌握情况
+    const wrongs = userId
+      ? await db.select().from(wrongItems).where(eq(wrongItems.userId, userId))
+      : [];
+    const wrongOpen = wrongs.filter((w) => !w.mastered).length;
+
     return {
       totalPassages: allPassages.length,
       donePassages: doneSet.size,
@@ -289,6 +414,12 @@ export const agentRouter = createRouter({
       streak,
       lastPassageId: last?.passageId ?? null,
       lastAt: last?.createdAt ?? null,
+      trend,
+      calendar,
+      byType,
+      byYear,
+      wrongOpen,
+      wrongTotal: wrongs.length,
     };
   }),
 
@@ -309,6 +440,7 @@ export const agentRouter = createRouter({
         topic: z.string().min(1),
         difficulty: z.enum(["easy", "medium", "hard"]).default("medium"),
         focusTypes: z.array(z.string()).default([]),
+        userId: z.number().optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -324,9 +456,65 @@ export const agentRouter = createRouter({
       const db = getDb();
       const [{ id }] = await db
         .insert(generatedSets)
-        .values({ topic: input.topic, difficulty: input.difficulty, payload: data, modelUsed: model })
+        .values({ topic: input.topic, difficulty: input.difficulty, payload: data, modelUsed: model, userId: input.userId ?? null })
         .$returningId();
       return { id, set: data, model };
+    }),
+
+  /** 生成题练习判分：本地即时判分 + 错题入册 */
+  generatedPractice: publicQuery
+    .input(
+      z.object({
+        generatedId: z.number(),
+        userId: z.number().optional(),
+        answers: z.record(z.string(), z.string()),
+        durationSec: z.number().optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      const set = await db.query.generatedSets.findFirst({ where: eq(generatedSets.id, input.generatedId) });
+      if (!set) throw new Error("生成题不存在");
+      const qs = (set.payload.questions ?? []) as {
+        qNo: number; stem: string; qType: string; options: string[]; answer: string; design?: string;
+      }[];
+      const verdicts: Record<string, boolean> = {};
+      let correctCount = 0;
+      for (const q of qs) {
+        const mine = input.answers[String(q.qNo)];
+        const ok = mine === q.answer;
+        verdicts[String(q.qNo)] = ok;
+        if (ok) correctCount++;
+        // 错题入册
+        if (!ok && mine && input.userId) {
+          await db.insert(wrongItems).values({
+            userId: input.userId,
+            source: "generated",
+            refId: input.generatedId,
+            questionId: null,
+            qNo: q.qNo,
+            qType: q.qType ?? "unknown",
+            stem: q.stem,
+            options: q.options,
+            correctAnswer: q.answer,
+            myAnswer: mine,
+          });
+        }
+      }
+      await db.insert(practiceRecords).values({
+        userId: input.userId ?? null,
+        source: "generated",
+        passageId: input.generatedId,
+        answers: input.answers,
+        verdicts,
+        durationSec: input.durationSec ?? null,
+      });
+      return {
+        verdicts,
+        score: correctCount,
+        total: qs.length,
+        answerKey: qs.map((q) => ({ qNo: q.qNo, answer: q.answer, design: q.design ?? "" })),
+      };
     }),
 
   /** 已生成题目列表 */

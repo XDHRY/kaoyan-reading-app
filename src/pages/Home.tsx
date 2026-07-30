@@ -1,5 +1,7 @@
 import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
+import { useUser } from "@/hooks/useUser";
+import { OnboardingTour } from "@/components/OnboardingTour";
 import { Seal, StepSeal } from "@/components/ink/Seal";
 import { BrushTitle, InkReveal, PaperCard, InkDivider } from "@/components/ink/decor";
 import { SOP_STEPS } from "@contracts/types";
@@ -30,7 +32,11 @@ function StatCell({
 }
 
 export default function Home() {
-  const { data: stats } = trpc.agent.stats.useQuery();
+  const { user } = useUser();
+  const { data: stats } = trpc.agent.stats.useQuery(
+    user ? { userId: user.id } : undefined,
+    { enabled: !!user },
+  );
   const { data: passages } = trpc.passage.list.useQuery();
 
   const nextPassage = (passages ?? [])[0]; // 列表按年份倒序，取最新一篇
@@ -38,6 +44,7 @@ export default function Home() {
 
   return (
     <div>
+      <OnboardingTour />
       {/* 题字区：竖排 + 印章落款 */}
       <div className="relative flex items-start justify-between mb-10">
         <InkReveal>
@@ -60,7 +67,7 @@ export default function Home() {
           <div className="grid grid-cols-2 md:grid-cols-4 divide-x-0">
             <StatCell label="已练篇章" value={stats?.donePassages ?? "—"} unit={`/ ${stats?.totalPassages ?? 68}`} />
             <StatCell label="答题正确率" value={stats ? `${stats.accuracy}%` : "—"} vermilion />
-            <StatCell label="累计答题" value={stats?.totalQuestions ?? "—"} unit="题" />
+            <StatCell label="待攻克错题" value={stats?.wrongOpen ?? "—"} unit="道" />
             <StatCell label="连续学习" value={stats?.streak ?? "—"} unit="天" />
           </div>
         </PaperCard>
@@ -142,9 +149,11 @@ export default function Home() {
               <div className="space-y-3">
                 {[
                   { to: "/library", t: "真题库", d: "2010–2026 · 68 篇全文" },
+                  { to: "/wrong", t: "错题本", d: "错题自动入册，重练攻克" },
+                  { to: "/vocab", t: "生词本", d: "点词即查，卡片复习" },
+                  { to: "/stats", t: "学习统计", d: "趋势·雷达·日历·进度" },
                   { to: "/generate", t: "AI 出题", d: "仿考研风格，即出即练" },
                   { to: "/guide", t: "方法指南", d: "零基础详细说明" },
-                  { to: "/settings", t: "设置中心", d: "渠道与模型管理" },
                 ].map((x) => (
                   <Link
                     key={x.to}

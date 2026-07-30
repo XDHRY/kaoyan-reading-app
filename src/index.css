@@ -180,3 +180,131 @@ body {
     scroll-behavior: auto;
   }
 }
+
+/* ============ v2：三档字号（整体缩放，px/rem 全跟随） ============ */
+html[data-fontscale="large"] body {
+  zoom: 1.12;
+}
+html[data-fontscale="xlarge"] body {
+  zoom: 1.25;
+}
+
+/* ============ v2：点词查词 ============ */
+.word-token {
+  border-radius: 3px;
+  padding: 0 1px;
+  margin: 0 -1px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.word-token:hover {
+  background: rgba(192, 57, 43, 0.14);
+  box-shadow: 0 1px 0 var(--vermilion);
+}
+.word-token.in-book {
+  background: rgba(107, 127, 94, 0.14);
+  box-shadow: 0 1px 0 var(--bamboo);
+}
+
+/* 查词气泡 */
+.vocab-pop {
+  position: absolute;
+  z-index: 70;
+  width: 300px;
+  background: var(--paper);
+  border: 1px solid var(--ink-2);
+  box-shadow: 3px 3px 0 rgba(16, 16, 16, 0.85);
+  padding: 14px 16px;
+  border-radius: 2px;
+  animation: ink-in 0.25s var(--ease-ink) both;
+}
+.vocab-pop .pop-word {
+  font-family: Georgia, serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* ============ v2：学习日历热力图 ============ */
+.heatmap {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 3px;
+}
+.heatmap .cell {
+  width: 13px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--paper-deep);
+  border: 1px solid rgba(16, 16, 16, 0.06);
+}
+.heatmap .cell.l1 { background: #d9d2ba; }
+.heatmap .cell.l2 { background: #b3ac86; }
+.heatmap .cell.l3 { background: #6b7f5e; }
+.heatmap .cell.l4 { background: #3f5238; }
+
+/* ============ v2：新手引导气泡 ============ */
+.tour-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(16, 16, 16, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tour-card {
+  max-width: 460px;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 rgba(16, 16, 16, 0.85);
+  padding: 26px 28px;
+  animation: ink-in 0.4s var(--ease-ink) both;
+}
+
+/* 弹窗（模型管理器等） */
+.ink-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(16, 16, 16, 0.5);
+  overflow-y: auto;
+  padding: 4vh 16px 8vh;
+}
+.ink-modal {
+  max-width: 880px;
+  margin: 0 auto;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  box-shadow: 5px 5px 0 rgba(16, 16, 16, 0.85);
+  animation: ink-in 0.35s var(--ease-ink) both;
+}
+
+/* 表单控件统一 */
+.ink-input,
+.ink-select,
+.ink-textarea {
+  width: 100%;
+  background: #fffdf7;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 8px 10px;
+  font-size: 14px;
+  color: var(--ink);
+  outline: none;
+}
+.ink-input:focus,
+.ink-select:focus,
+.ink-textarea:focus {
+  border-color: var(--ink-2);
+  box-shadow: 2px 2px 0 rgba(16, 16, 16, 0.2);
+}
+.ink-label {
+  display: block;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  color: var(--ink-3);
+  margin-bottom: 4px;
+  font-family: "Courier New", monospace;
+}
