@@ -2,9 +2,10 @@ import { z } from "zod";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { methodClauses, sentenceAnalyses, passages, analyses } from "@db/schema";
+import { methodClauses, sentenceAnalyses, analyses } from "@db/schema";
 import { callChat, callImage, resolveBinding } from "./channelRouter";
 import { buildMethodContext } from "./lib/methodKnowledge";
+import { loadContent } from "./lib/agentCore";
 
 const SENTENCE_PARSE_FALLBACK = `你是考研英语长难句拆解教练。严格按“三步拆分法”拆解给定句子：
 第一步：标点断开（逗号/分号/冒号/破折号切意群）；
@@ -20,6 +21,8 @@ const SENTENCE_PARSE_FALLBACK = `你是考研英语长难句拆解教练。严�
 }
 规则：所有英文术语必须附中文翻译，如 attributive clause（定语从句）。面向零基础学习者。`;
 
+const kindEnum = z.enum(["exam", "generated"]).default("exam");
+
 export const methodRouter = createRouter({
   /** 方法条款库（SOP 页 / 方法应用卡展示） */
   clauses: publicQuery.query(async () => {
@@ -27,11 +30,12 @@ export const methodRouter = createRouter({
     return db.select().from(methodClauses).orderBy(asc(methodClauses.sortOrder));
   }),
 
-  /** 长难句三步拆解：缓存优先，否则 AI 拆解后落库 */
+  /** 长难句三步拆解：缓存优先，否则 AI 拆解后落库；真题与 AI 生成题同等待遇 */
   parseSentence: publicQuery
     .input(
       z.object({
-        passageId: z.number(),
+        kind: kindEnum,
+        refId: z.number(),
         paraNo: z.number().min(1),
         sentIdx: z.number().min(0),
         sentence: z.string().min(4).max(2000),
@@ -41,7 +45,8 @@ export const methodRouter = createRouter({
       const db = getDb();
       const cached = await db.query.sentenceAnalyses.findFirst({
         where: and(
-          eq(sentenceAnalyses.passageId, input.passageId),
+          eq(sentenceAnalyses.source, input.kind),
+          eq(sentenceAnalyses.passageId, input.refId),
           eq(sentenceAnalyses.paraNo, input.paraNo),
           eq(sentenceAnalyses.sentIdx, input.sentIdx),
         ),
@@ -68,7 +73,8 @@ export const methodRouter = createRouter({
       await db
         .insert(sentenceAnalyses)
         .values({
-          passageId: input.passageId,
+          source: input.kind,
+          passageId: input.refId,
           paraNo: input.paraNo,
           sentIdx: input.sentIdx,
           sentence: input.sentence,
@@ -79,28 +85,31 @@ export const methodRouter = createRouter({
       return { analysis: payload, model: result.model, cached: false };
     }),
 
-  /** 篇章结构图：AI 绘图生成水墨结构示意，按篇章缓存；绘图渠道不可用时静默降级 */
+  /** 篇章结构图：AI 绘图生成水墨结构示意，按篇章缓存；绘图渠道不可用时静默降级；真题/生成题通用 */
   structureImage: publicQuery
-    .input(z.object({ passageId: z.number() }))
+    .input(z.object({ kind: kindEnum, refId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
       const cached = await db.query.analyses.findFirst({
-        where: and(eq(analyses.passageId, input.passageId), eq(analyses.modelUsed, "structure-image")),
+        where: and(
+          eq(analyses.source, input.kind),
+          eq(analyses.passageId, input.refId),
+          eq(analyses.modelUsed, "structure-image"),
+        ),
       });
       if (cached) {
         const p = cached.payload as { image?: string };
         if (p.image) return { image: p.image, cached: true };
       }
-      const passage = await db.query.passages.findFirst({ where: eq(passages.id, input.passageId) });
-      if (!passage) throw new Error("真题不存在");
+      const content = await loadContent(input.kind, input.refId);
 
       // 用最近的结构分析结果提炼绘图提示；没有则用段落数兜底
       const latest = await db.query.analyses.findFirst({
-        where: and(eq(analyses.passageId, input.passageId)),
+        where: and(eq(analyses.source, input.kind), eq(analyses.passageId, input.refId)),
         orderBy: desc(analyses.createdAt),
       });
       const struct = (latest?.payload ?? {}) as { structure?: { pattern?: string; paragraphs?: { no: number; role: string }[] } };
-      const paraCount = passage.paragraphs.length;
+      const paraCount = content.paragraphs.length;
       const roles = struct.structure?.paragraphs?.map((p) => `Para ${p.no}: ${p.role}`).join("; ") ?? "";
       const prompt = [
         "Minimalist Chinese ink-wash diagram on rice paper, vertical flow chart of an English argumentative essay structure.",
@@ -117,7 +126,8 @@ export const methodRouter = createRouter({
         const dataUrl = img.b64 ? `data:image/png;base64,${img.b64}` : img.url ? img.url : null;
         if (dataUrl) {
           await db.insert(analyses).values({
-            passageId: input.passageId,
+            source: input.kind,
+            passageId: input.refId,
             payload: { kind: "structure-image", image: dataUrl },
             modelUsed: "structure-image",
           });

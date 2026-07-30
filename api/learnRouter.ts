@@ -3,7 +3,7 @@ import { eq, and, asc, desc } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { users, vocabItems, wrongItems, passages } from "@db/schema";
-import { resolveBinding, callChat } from "./channelRouter";
+import { resolveBinding, callChat, callImage } from "./channelRouter";
 
 /** 用户（轻量昵称制） */
 export const userRouter = createRouter({
@@ -112,6 +112,26 @@ ${input.context ? `出处原句：${input.context.slice(0, 500)}` : ""}
       await db.update(vocabItems).set({ familiarity: input.familiarity }).where(eq(vocabItems.id, input.id));
       return { ok: true };
     }),
+
+  /** 记忆配图：AI 绘图生成单词意象图，缓存于词条 */
+  image: publicQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const db = getDb();
+    const item = await db.query.vocabItems.findFirst({ where: eq(vocabItems.id, input.id) });
+    if (!item) throw new Error("词条不存在");
+    if (item.image) return { image: item.image, cached: true };
+    const resolved = await resolveBinding("default_image", "image", ctx.user?.id);
+    if (!resolved) throw new Error("未配置绘图渠道，请先到「模型」里绑定绘图模型");
+    const prompt = [
+      "Minimalist Chinese ink-wash illustration on rice paper visualizing the English word",
+      `"${item.word}" (meaning: ${item.zh}).`,
+      "One clear central visual metaphor, sumi-e brush strokes, single vermilion seal stamp, generous negative space, no text, no photorealism.",
+    ].join(" ");
+    const img = await callImage(resolved.channel, resolved.model, prompt);
+    const dataUrl = img.b64 ? `data:image/png;base64,${img.b64}` : img.url ? img.url : null;
+    if (!dataUrl) throw new Error("绘图渠道未返回图像");
+    await db.update(vocabItems).set({ image: dataUrl }).where(eq(vocabItems.id, item.id));
+    return { image: dataUrl, cached: false };
+  }),
 
   remove: publicQuery.input(z.object({ id: z.number() })).mutation(async ({ input }) => {
     const db = getDb();

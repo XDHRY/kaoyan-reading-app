@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { trpc } from "@/providers/trpc";
 import { StatusDot } from "@/components/ink/decor";
+import { useUser } from "@/hooks/useUser";
 
 /** 与后端 Channel 对应的脱敏形状 */
 interface ChannelSafe {
@@ -21,6 +22,8 @@ interface ChannelSafe {
   } | null;
   enabled: boolean;
   isDefault: boolean;
+  /** null=全站节点；数字=该用户的个人节点 */
+  userId: number | null;
 }
 
 const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
@@ -41,12 +44,13 @@ interface FormState {
   retries: string;
   extraParams: string;
   isDefault: boolean;
+  personal: boolean;
 }
 
 const emptyForm: FormState = {
   name: "", kind: "chat", protocol: "openai", baseUrl: "", apiKey: "",
   reasoningEffort: "", temperature: "", maxTokens: "", timeoutSec: "", retries: "", extraParams: "",
-  isDefault: false,
+  isDefault: false, personal: true,
 };
 
 function formOf(c: ChannelSafe): FormState {
@@ -59,11 +63,14 @@ function formOf(c: ChannelSafe): FormState {
     retries: c.config?.retries?.toString() ?? "",
     extraParams: c.config?.extraParams ? JSON.stringify(c.config.extraParams, null, 2) : "",
     isDefault: c.isDefault,
+    personal: c.userId !== null,
   };
 }
 
 export function ModelManager({ onChanged }: { onChanged?: () => void }) {
   const utils = trpc.useUtils();
+  const { user } = useUser();
+  const isAdmin = user?.role === "admin";
   const { data: channels, refetch } = trpc.channel.list.useQuery();
   const [editing, setEditing] = useState<ChannelSafe | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
@@ -84,9 +91,9 @@ export function ModelManager({ onChanged }: { onChanged?: () => void }) {
     return () => clearTimeout(t);
   }, [msg]);
 
-  const startCreate = () => {
+  const startCreate = (personal: boolean) => {
     setEditing(null);
-    setForm({ ...emptyForm });
+    setForm({ ...emptyForm, personal });
     setModels([]);
     setShowAdvanced(false);
   };
@@ -138,9 +145,11 @@ export function ModelManager({ onChanged }: { onChanged?: () => void }) {
       } else {
         await create.mutateAsync({
           name: form.name, kind: form.kind, protocol: form.protocol, baseUrl: form.baseUrl,
-          apiKey: form.apiKey, models, reasoningEffort: effort, config, isDefault: form.isDefault,
+          apiKey: form.apiKey, models, reasoningEffort: effort, config,
+          isDefault: form.personal ? false : form.isDefault,
+          personal: form.personal,
         });
-        setMsg(`节点「${form.name}」已创建`);
+        setMsg(`${form.personal ? "个人" : "全站"}节点「${form.name}」已创建`);
       }
       cancel();
       await refresh();
@@ -192,23 +201,27 @@ export function ModelManager({ onChanged }: { onChanged?: () => void }) {
     }
   };
 
-  return (
-    <div>
-      {/* 节点列表 */}
-      <div className="space-y-3">
-        {(channels as ChannelSafe[] | undefined)?.map((c) => (
-          <div key={c.id} className="border border-[var(--line)] bg-[#fffdf7] p-4 rounded-[2px]">
-            <div className="flex items-center gap-2 flex-wrap">
-              <StatusDot ok={testResult[c.id]?.ok ?? (c.enabled ? null : false)} />
-              <span className="font-bold">{c.name}</span>
-              <span className="meta-label border border-[var(--line)] px-1.5 py-0.5">{c.protocol === "openai" ? "OPENAI" : "ANTHROPIC"}</span>
-              <span className="meta-label border border-[var(--line)] px-1.5 py-0.5">{c.kind === "chat" ? "对话" : "绘图"}</span>
-              {c.isDefault && <span className="meta-label text-[var(--vermilion)] border border-[var(--vermilion)] px-1.5 py-0.5">默认</span>}
-              {!c.enabled && <span className="meta-label text-[var(--ink-3)]">已停用</span>}
-              {c.reasoningEffort && (
-                <span className="meta-label text-[var(--bamboo)]">思考·{EFFORT_ZH[c.reasoningEffort] ?? c.reasoningEffort}</span>
-              )}
-              <span className="flex-1" />
+  const mine = (channels as ChannelSafe[] | undefined)?.filter((c) => c.userId !== null) ?? [];
+  const global = (channels as ChannelSafe[] | undefined)?.filter((c) => c.userId === null) ?? [];
+
+  const renderChannel = (c: ChannelSafe) => {
+    const manageable = isAdmin || c.userId === user?.id;
+    return (
+      <div key={c.id} className="border border-[var(--line)] bg-[#fffdf7] p-4 rounded-[2px]">
+        <div className="flex items-center gap-2 flex-wrap">
+          <StatusDot ok={testResult[c.id]?.ok ?? (c.enabled ? null : false)} />
+          <span className="font-bold">{c.name}</span>
+          <span className="meta-label border border-[var(--line)] px-1.5 py-0.5">{c.protocol === "openai" ? "OPENAI" : "ANTHROPIC"}</span>
+          <span className="meta-label border border-[var(--line)] px-1.5 py-0.5">{c.kind === "chat" ? "对话" : "绘图"}</span>
+          {c.userId !== null && <span className="meta-label text-[var(--bamboo)] border border-[var(--bamboo)] px-1.5 py-0.5">个人</span>}
+          {c.isDefault && <span className="meta-label text-[var(--vermilion)] border border-[var(--vermilion)] px-1.5 py-0.5">默认</span>}
+          {!c.enabled && <span className="meta-label text-[var(--ink-3)]">已停用</span>}
+          {c.reasoningEffort && (
+            <span className="meta-label text-[var(--bamboo)]">思考·{EFFORT_ZH[c.reasoningEffort] ?? c.reasoningEffort}</span>
+          )}
+          <span className="flex-1" />
+          {manageable && (
+            <>
               <button className="text-[13px] underline underline-offset-4" onClick={() => doTest(c.id)}>测试</button>
               <button className="text-[13px] underline underline-offset-4" onClick={() => startEdit(c)}>编辑</button>
               <button
@@ -220,32 +233,71 @@ export function ModelManager({ onChanged }: { onChanged?: () => void }) {
                   }
                 }}
               >删除</button>
-            </div>
-            <div className="meta-label mt-2 text-[var(--ink-3)]">
-              {c.baseUrl} · {c.apiKey} · {c.models.length} 个模型
-            </div>
-            {testResult[c.id] && (
-              <div className={`mt-2 text-[13px] ${testResult[c.id].ok ? "text-[var(--bamboo)]" : "text-[var(--vermilion)]"}`}>
-                {testResult[c.id].detail}
-              </div>
-            )}
+            </>
+          )}
+          {!manageable && <span className="meta-label text-[var(--ink-3)]">管理员维护</span>}
+        </div>
+        <div className="meta-label mt-2 text-[var(--ink-3)]">
+          {c.baseUrl} · {c.apiKey} · {c.models.length} 个模型
+        </div>
+        {testResult[c.id] && (
+          <div className={`mt-2 text-[13px] ${testResult[c.id].ok ? "text-[var(--bamboo)]" : "text-[var(--vermilion)]"}`}>
+            {testResult[c.id].detail}
           </div>
-        ))}
+        )}
       </div>
+    );
+  };
 
-      {!form && (
+  return (
+    <div>
+      {/* 我的个人节点 */}
+      <div className="meta-label mb-2">MY CHANNELS · 我的个人节点（key 仅自己可见可用）</div>
+      <div className="space-y-3">
+        {mine.map(renderChannel)}
+        {mine.length === 0 && (
+          <p className="text-[13px] text-[var(--ink-3)] border border-dashed border-[var(--line)] rounded-[2px] px-4 py-3">
+            还没有个人节点。添加你自己的 API 中转站/key，再到下方「智能体模型绑定」勾选「配置我的个人覆盖」，全站配置不动，你的账号走自己的渠道。
+          </p>
+        )}
+      </div>
+      {!form && user && (
         <button
-          onClick={startCreate}
-          className="mt-4 w-full border-2 border-dashed border-[var(--line)] py-3 text-[15px] hover:border-[var(--vermilion)] hover:text-[var(--vermilion)] transition-colors"
+          onClick={() => startCreate(true)}
+          className="mt-3 w-full border-2 border-dashed border-[var(--bamboo)]/60 py-3 text-[15px] text-[var(--bamboo)] hover:border-[var(--bamboo)] transition-colors"
         >
-          ＋ 新增 API 节点
+          ＋ 保存我的个人 API 节点
+        </button>
+      )}
+      {!form && !user && (
+        <p className="mt-3 text-[13px] text-[var(--vermilion)]">登录后即可保存你的个人 API 节点。</p>
+      )}
+
+      {/* 全站节点 */}
+      <div className="meta-label mt-7 mb-2">GLOBAL CHANNELS · 全站节点{isAdmin ? "（你是管理员，可维护）" : "（管理员维护）"}</div>
+      <div className="space-y-3">
+        {global.map(renderChannel)}
+      </div>
+      {!form && isAdmin && (
+        <button
+          onClick={() => startCreate(false)}
+          className="mt-3 w-full border-2 border-dashed border-[var(--line)] py-3 text-[15px] hover:border-[var(--vermilion)] hover:text-[var(--vermilion)] transition-colors"
+        >
+          ＋ 新增全站 API 节点
         </button>
       )}
 
       {/* 编辑表单 */}
       {form && (
         <div className="mt-4 border-2 border-[var(--ink)] bg-[#fffdf7] p-5 rounded-[2px]">
-          <div className="font-bold mb-4">{editing ? `编辑节点 · ${editing.name}` : "新增 API 节点"}</div>
+          <div className="font-bold mb-1">
+            {editing ? `编辑节点 · ${editing.name}` : form.personal ? "新增我的个人节点" : "新增全站节点"}
+          </div>
+          <p className="text-[12.5px] text-[var(--ink-3)] mb-4">
+            {form.personal
+              ? "个人节点只属于你的账号：其他用户看不见、用不了；配好后到「智能体模型绑定」勾选个人覆盖即可启用。"
+              : "全站节点对所有用户生效，仅管理员可维护。"}
+          </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="ink-label">节点名称</label>
@@ -288,13 +340,15 @@ export function ModelManager({ onChanged }: { onChanged?: () => void }) {
                 {EFFORTS.map((x) => <option key={x} value={x}>{x} · {EFFORT_ZH[x]}</option>)}
               </select>
             </div>
-            <div className="flex items-end gap-2 pb-1">
-              <label className="flex items-center gap-2 text-[14px] cursor-pointer">
-                <input type="checkbox" checked={form.isDefault}
-                  onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
-                设为该用途默认渠道
-              </label>
-            </div>
+            {!form.personal && (
+              <div className="flex items-end gap-2 pb-1">
+                <label className="flex items-center gap-2 text-[14px] cursor-pointer">
+                  <input type="checkbox" checked={form.isDefault}
+                    onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
+                  设为该用途默认渠道
+                </label>
+              </div>
+            )}
           </div>
 
           {/* 模型清单 */}

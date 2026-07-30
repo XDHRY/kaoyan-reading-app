@@ -54,7 +54,7 @@ export default function MePage() {
         name: name.trim() || undefined,
         avatarChar: avatarChar.trim() || undefined,
       });
-      applyUser({ id: r.user.id, name: r.user.name, avatarChar: r.user.avatarChar, hasRecovery: r.user.hasRecovery });
+      applyUser({ id: r.user.id, name: r.user.name, avatarChar: r.user.avatarChar, hasRecovery: r.user.hasRecovery, role: r.user.role });
       setP1({ err: "", ok: "已保存" });
     } catch (e) {
       setP1({ err: e instanceof Error ? e.message : "保存失败", ok: "" });
@@ -112,7 +112,7 @@ export default function MePage() {
   };
 
   const statCards = [
-    { label: "完成练习", value: stats?.totalSessions ?? 0 },
+    { label: "完成篇章", value: stats?.donePassages ?? 0 },
     { label: "累计做题", value: stats?.totalQuestions ?? 0 },
     { label: "生词收录", value: vocabCount?.length ?? 0 },
     { label: "待攻克错题", value: stats?.wrongOpen ?? 0 },

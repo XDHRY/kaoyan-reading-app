@@ -25,9 +25,43 @@ export const users = mysqlTable("users", {
   recoveryHash: varchar("recovery_hash", { length: 128 }).notNull().default(""),
   /** 头像字（一个汉字，默认昵称首字） */
   avatarChar: varchar("avatar_char", { length: 4 }).notNull().default(""),
+  /** 角色：admin 拥有最高权限 */
+  role: mysqlEnum("role", ["user", "admin"]).notNull().default("user"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export type User = typeof users.$inferSelect;
+
+/** 站点开关（管理员控制） */
+export const siteSettings = mysqlTable("site_settings", {
+  k: varchar("k", { length: 64 }).primaryKey(),
+  v: text("v").notNull(),
+});
+export type SiteSetting = typeof siteSettings.$inferSelect;
+
+/** 解析流水线任务（后台执行，前端轮询，断点可续跑） */
+export const pipelineJobs = mysqlTable("pipeline_jobs", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }),
+  /** 真题 / AI 生成题 */
+  kind: mysqlEnum("kind", ["exam", "generated"]).notNull().default("exam"),
+  /** 真题 passageId 或生成题 generatedSetId */
+  refId: bigint("ref_id", { mode: "number", unsigned: true }).notNull(),
+  status: mysqlEnum("status", ["running", "done", "error"]).notNull().default("running"),
+  /** 当前阶段：structure/question/locate/solve/crosscheck/done */
+  stage: varchar("stage", { length: 20 }).notNull().default(""),
+  /** 各阶段记录 [{stage,status,elapsedMs,error?}] */
+  stages: json("stages").$type<
+    { stage: string; status: "pending" | "running" | "ok" | "error"; startedAt?: number; elapsedMs?: number; error?: string }[]
+  >().notNull(),
+  /** 累积产物：structure/qAnalysis/locate/solved/review/verdicts/crosscheck/trace */
+  payload: json("payload").$type<Record<string, unknown>>().notNull(),
+  /** 用户作答 {questionId|qNo: "A"} */
+  answers: json("answers").$type<Record<string, string>>(),
+  errorMsg: varchar("error_msg", { length: 512 }).notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
+});
+export type PipelineJob = typeof pipelineJobs.$inferSelect;
 
 /** 会话（30 天有效） */
 export const sessions = mysqlTable("sessions", {
@@ -60,6 +94,8 @@ export const sentenceAnalyses = mysqlTable(
   "sentence_analyses",
   {
     id: serial("id").primaryKey(),
+    /** 真题 / AI 生成题 */
+    source: mysqlEnum("source", ["exam", "generated"]).notNull().default("exam"),
     passageId: bigint("passage_id", { mode: "number", unsigned: true }).notNull(),
     paraNo: int("para_no").notNull(),
     sentIdx: int("sent_idx").notNull(),
@@ -68,7 +104,7 @@ export const sentenceAnalyses = mysqlTable(
     modelUsed: varchar("model_used", { length: 128 }).notNull().default(""),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("uq_sent").on(t.passageId, t.paraNo, t.sentIdx)],
+  (t) => [uniqueIndex("uq_sent").on(t.source, t.passageId, t.paraNo, t.sentIdx)],
 );
 export type SentenceAnalysis = typeof sentenceAnalyses.$inferSelect;
 
@@ -138,6 +174,8 @@ export const channels = mysqlTable("channels", {
   config: json("config").$type<ChannelConfig>(),
   enabled: boolean("enabled").notNull().default(true),
   isDefault: boolean("is_default").notNull().default(false),
+  /** 归属用户：空=全站节点（仅管理员可管），否则为该用户的个人节点 */
+  userId: bigint("user_id", { mode: "number", unsigned: true }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export type Channel = typeof channels.$inferSelect;
@@ -200,6 +238,8 @@ export type PracticeRecord = typeof practiceRecords.$inferSelect;
 /** AI 解析产物（实时生成后入库，可复看） */
 export const analyses = mysqlTable("analyses", {
   id: serial("id").primaryKey(),
+  /** 真题 / AI 生成题 */
+  source: mysqlEnum("source", ["exam", "generated"]).notNull().default("exam"),
   passageId: bigint("passage_id", { mode: "number", unsigned: true }).notNull(),
   /** A1 结构分析 → A5 校验后的完整产物 */
   payload: json("payload").$type<Record<string, unknown>>().notNull(),
@@ -256,6 +296,8 @@ export const vocabItems = mysqlTable(
     passageId: bigint("passage_id", { mode: "number", unsigned: true }),
     /** 熟悉度：0 生 / 1 熟 / 2 会了 */
     familiarity: int("familiarity").notNull().default(0),
+    /** AI 记忆配图（dataURL，缓存） */
+    image: text("image"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("uq_vocab_user_word").on(t.userId, t.word)],

@@ -38,6 +38,7 @@ export default function Home() {
     { enabled: !!user },
   );
   const { data: passages } = trpc.passage.list.useQuery();
+  const { data: siteInfo } = trpc.auth.siteInfo.useQuery(undefined, { staleTime: 60_000 });
 
   const nextPassage = (passages ?? [])[0]; // 列表按年份倒序，取最新一篇
   const lastPassage = passages?.find((p) => p.id === stats?.lastPassageId);
@@ -45,6 +46,12 @@ export default function Home() {
   return (
     <div>
       <OnboardingTour />
+      {siteInfo?.announcement && (
+        <PaperCard frame className="mb-8 px-5 py-3.5 flex items-start gap-3">
+          <span className="shrink-0 text-[12px] px-2 py-0.5 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] font-bold mt-0.5">公告</span>
+          <p className="text-[14.5px] leading-relaxed">{siteInfo.announcement}</p>
+        </PaperCard>
+      )}
       {/* 题字区：竖排 + 印章落款 */}
       <div className="relative flex items-start justify-between mb-10">
         <InkReveal>

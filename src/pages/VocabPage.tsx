@@ -10,6 +10,7 @@ interface VocabRow {
   zh: string;
   context: string | null;
   familiarity: number;
+  image: string | null;
   createdAt: Date;
 }
 
@@ -19,8 +20,20 @@ export default function VocabPage() {
   const { user } = useUser();
   const [tab, setTab] = useState<number | null>(null); // null=全部
   const [flipped, setFlipped] = useState<Record<number, boolean>>({});
+  const [imgState, setImgState] = useState<Record<number, { loading?: boolean; image?: string; error?: string }>>({});
   const setFam = trpc.vocab.setFamiliarity.useMutation();
   const remove = trpc.vocab.remove.useMutation();
+  const genImage = trpc.vocab.image.useMutation();
+
+  const drawImage = async (id: number) => {
+    setImgState((m) => ({ ...m, [id]: { loading: true } }));
+    try {
+      const r = await genImage.mutateAsync({ id });
+      setImgState((m) => ({ ...m, [id]: { image: r.image ?? undefined } }));
+    } catch (e) {
+      setImgState((m) => ({ ...m, [id]: { error: e instanceof Error ? e.message : "绘图失败" } }));
+    }
+  };
 
   const { data, refetch } = trpc.vocab.list.useQuery(
     { userId: user?.id ?? 0, familiarity: tab ?? undefined },
@@ -59,10 +72,12 @@ export default function VocabPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-6">
         {rows.map((v) => {
           const isFlip = flipped[v.id];
+          const img = imgState[v.id]?.image ?? v.image;
           return (
             <PaperCard key={v.id} className="cursor-pointer select-none" onClick={() => setFlipped((m) => ({ ...m, [v.id]: !isFlip }))}>
               {!isFlip ? (
                 <div className="min-h-[120px] flex flex-col">
+                  {img && <img src={img} alt={v.word} className="w-full h-[110px] object-cover border border-[var(--line)] rounded-[2px] mb-3" />}
                   <div className="font-['Georgia'] text-[26px] font-bold tracking-wide">{v.word}</div>
                   <div className="meta-label mt-2 text-[var(--ink-3)]">点击翻面看释义</div>
                   <div className="flex-1" />
@@ -70,12 +85,23 @@ export default function VocabPage() {
                 </div>
               ) : (
                 <div className="min-h-[120px] flex flex-col">
+                  {img && <img src={img} alt={v.word} className="w-full h-[120px] object-cover border border-[var(--line)] rounded-[2px] mb-3" />}
                   <div className="text-[16px] font-bold text-[var(--vermilion)]">{v.zh || "（暂无释义）"}</div>
                   {v.context && (
                     <p className="text-[13px] text-[var(--ink-3)] mt-2 line-clamp-3 leading-relaxed">{v.context}</p>
                   )}
+                  {imgState[v.id]?.error && <p className="text-[12px] text-[var(--vermilion)] mt-2">{imgState[v.id].error}</p>}
                   <div className="flex-1" />
                   <div className="flex items-center gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
+                    {!img && (
+                      <button
+                        onClick={() => void drawImage(v.id)}
+                        disabled={imgState[v.id]?.loading}
+                        className="px-2.5 py-1 text-[12px] border border-[var(--ink)] rounded-[2px] disabled:opacity-40"
+                      >
+                        {imgState[v.id]?.loading ? "研墨中…" : "记忆配图"}
+                      </button>
+                    )}
                     {FAM_ZH.map((z, i) => (
                       <button key={i}
                         onClick={async () => { await setFam.mutateAsync({ id: v.id, familiarity: i }); await refetch(); }}

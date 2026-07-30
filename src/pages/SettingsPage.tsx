@@ -16,6 +16,9 @@ function BindingsPanel() {
   const setBinding = trpc.channel.setBinding.useMutation({
     onSuccess: () => utils.channel.listBindings.invalidate(),
   });
+  const removeBinding = trpc.channel.removeBinding.useMutation({
+    onSuccess: () => utils.channel.listBindings.invalidate(),
+  });
 
   return (
     <PaperCard className="p-5">
@@ -49,6 +52,10 @@ function BindingsPanel() {
                 className="flex-1 min-w-[240px] bg-transparent border border-[var(--line)] rounded-[2px] px-2 py-1.5 text-[13.5px] outline-none cursor-pointer"
                 value={b ? `${b.channelId}::${b.model}` : ""}
                 onChange={(e) => {
+                  if (!e.target.value) {
+                    if (b) removeBinding.mutate({ role: r.id, personal });
+                    return;
+                  }
                   const [cid, model] = e.target.value.split("::");
                   if (cid && model) {
                     setBinding.mutate({ role: r.id, channelId: Number(cid), model, reasoningEffort: (b?.reasoningEffort ?? null) as (typeof EFFORTS)[number] | null, personal });
@@ -57,7 +64,7 @@ function BindingsPanel() {
               >
                 <option value="">跟随全局默认</option>
                 {chs.map((c) => (
-                  <optgroup key={c.id} label={c.name}>
+                  <optgroup key={c.id} label={`${c.name}${c.userId ? "（我的个人节点）" : "（全站）"}`}>
                     {c.models.map((m) => (
                       <option key={`${c.id}::${m}`} value={`${c.id}::${m}`}>
                         {m}
@@ -98,14 +105,15 @@ function BindingsPanel() {
 }
 
 interface CheckReport {
-  channels: { id: number; name: string; kind: string; ok: boolean; detail: string }[];
-  roles: { role: string; ok: boolean; detail: string }[];
+  channels: { id: number; name: string; kind: string; scope: string; ok: boolean; detail: string }[];
+  roles: { role: string; ok: boolean; source: string; detail: string }[];
 }
 
 const ROLE_ZH: Record<string, string> = {
   default_chat: "默认对话", default_image: "默认绘图",
   agent_structure: "结构分析师", agent_question: "审题官", agent_locator: "定位官",
-  agent_solver: "解题官", agent_reviewer: "校验官", agent_generator: "命题官",
+  agent_solver: "解题官", agent_reviewer: "校验官", agent_crosscheck: "交叉验证官",
+  agent_generator: "命题官", sentence_parser: "拆句教练", vocab_lookup: "查词词典",
 };
 
 function SelfCheckPanel() {
@@ -118,7 +126,7 @@ function SelfCheckPanel() {
         <div>
           <div className="font-bold text-[17px]">一键自检</div>
           <p className="text-[13px] text-[var(--ink-3)] mt-1">
-            并行测试全部渠道连通性，并用最小请求试跑每个智能体角色的绑定——开练前先来个体检。
+            测试全部可见渠道连通性，并按「你的个人绑定」解析每个角色试跑——你在上面改了什么，这里就自检什么。
           </p>
         </div>
         <button
@@ -138,18 +146,22 @@ function SelfCheckPanel() {
                 <div key={c.id} className="flex items-center gap-2 text-[13.5px]">
                   <StatusDot ok={c.ok} warn={!c.ok} />
                   <span className="font-bold shrink-0">{c.name}</span>
+                  <span className={`meta-label shrink-0 border px-1 py-0.5 ${c.scope === "个人" ? "border-[var(--bamboo)] text-[var(--bamboo)]" : "border-[var(--line)] text-[var(--ink-3)]"}`}>{c.scope}</span>
                   <span className={`truncate ${c.ok ? "text-[var(--ink-3)]" : "text-[var(--vermilion)]"}`}>{c.detail}</span>
                 </div>
               ))}
             </div>
           </div>
           <div>
-            <div className="meta-label mb-2">角色绑定试跑</div>
+            <div className="meta-label mb-2">角色绑定试跑（按你的个人绑定解析）</div>
             <div className="space-y-1.5">
               {report.roles.map((r) => (
                 <div key={r.role} className="flex items-center gap-2 text-[13.5px]">
                   <StatusDot ok={r.ok} warn={!r.ok} />
                   <span className="font-bold shrink-0">{ROLE_ZH[r.role] ?? r.role}</span>
+                  {r.source && (
+                    <span className={`meta-label shrink-0 border px-1 py-0.5 ${r.source === "个人绑定" ? "border-[var(--bamboo)] text-[var(--bamboo)]" : "border-[var(--line)] text-[var(--ink-3)]"}`}>{r.source}</span>
+                  )}
                   <span className={`truncate ${r.ok ? "text-[var(--ink-3)]" : "text-[var(--vermilion)]"}`}>{r.detail}</span>
                 </div>
               ))}

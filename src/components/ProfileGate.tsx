@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useUser } from "@/hooks/useUser";
+import { trpc } from "@/providers/trpc";
 import { Seal } from "@/components/ink/Seal";
 
 type Mode = "login" | "register" | "recover";
 
-/** 账号闸门：登录 / 注册（含密保） / 找回密码 */
+/** 账号闸门：登录 / 注册（含密保） / 找回密码；注册闸口由管理员控制 */
 export function ProfileGate() {
   const { user, ready, login, register, getRecoveryQuestion, recover } = useUser();
+  const { data: siteInfo } = trpc.auth.siteInfo.useQuery(undefined, { staleTime: 60_000 });
+  const registrationOpen = siteInfo?.registrationOpen !== false;
   const [mode, setMode] = useState<Mode>("login");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -88,16 +91,24 @@ export function ProfileGate() {
 
         {/* 选项卡 */}
         <div className="flex border border-[var(--line)] rounded-[2px] overflow-hidden mb-5 text-[14px]">
-          {(["login", "register", "recover"] as Mode[]).map((m) => (
-            <button
-              key={m}
-              onClick={() => reset(m)}
-              className={`flex-1 py-2 ${mode === m ? "bg-[var(--ink)] text-[var(--paper)] font-bold" : "hover:bg-[var(--paper-deep)]"}`}
-            >
-              {m === "login" ? "登录" : m === "register" ? "注册" : "忘记密码"}
-            </button>
-          ))}
+          {(["login", "register", "recover"] as Mode[]).map((m) => {
+            const disabled = m === "register" && !registrationOpen;
+            return (
+              <button
+                key={m}
+                onClick={() => !disabled && reset(m)}
+                disabled={disabled}
+                title={disabled ? "管理员已关闭新用户注册" : undefined}
+                className={`flex-1 py-2 ${disabled ? "opacity-40 cursor-not-allowed" : mode === m ? "bg-[var(--ink)] text-[var(--paper)] font-bold" : "hover:bg-[var(--paper-deep)]"}`}
+              >
+                {m === "login" ? "登录" : m === "register" ? "注册" : "忘记密码"}
+              </button>
+            );
+          })}
         </div>
+        {!registrationOpen && mode !== "register" && (
+          <p className="text-[12.5px] text-[var(--vermilion)] mb-3 -mt-2">本站已关闭新用户注册，仅已有账号可登录。</p>
+        )}
 
         <div className="space-y-3">
           <input

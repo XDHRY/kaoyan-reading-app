@@ -6,6 +6,7 @@ export interface SessionUser {
   name: string;
   avatarChar: string;
   hasRecovery: boolean;
+  role: "user" | "admin";
 }
 
 interface UserCtx {
@@ -44,7 +45,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         try {
           const me = await utils.client.auth.me.query();
           if (alive && me) {
-            setUser({ id: me.id, name: me.name, avatarChar: me.avatarChar, hasRecovery: me.hasRecovery });
+            setUser({ id: me.id, name: me.name, avatarChar: me.avatarChar, hasRecovery: me.hasRecovery, role: me.role });
           } else if (alive) {
             localStorage.removeItem(TOKEN_KEY);
           }

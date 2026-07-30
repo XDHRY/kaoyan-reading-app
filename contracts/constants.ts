@@ -7,6 +7,7 @@ export const AGENT_ROLES = [
   { id: "agent_locator", name: "定位官", desc: "题文同序找定位句与最大解题范围", sopStep: 3 },
   { id: "agent_solver", name: "解题官", desc: "选项对比解题，给出答案与理由", sopStep: 4 },
   { id: "agent_reviewer", name: "校验官", desc: "复核方法运用与答案一致性，可打回重跑", sopStep: 5 },
+  { id: "agent_crosscheck", name: "交叉验证官", desc: "第二模型独立解题陪审，分歧亮黄旗", sopStep: 5 },
   { id: "agent_generator", name: "命题官", desc: "仿考研风格生成新阅读与题目", sopStep: -1 },
 ] as const;
 
@@ -14,6 +15,8 @@ export const BINDING_ROLES = [
   { id: "default_chat", name: "全局默认对话", kind: "chat" },
   { id: "default_image", name: "全局默认绘图", kind: "image" },
   ...AGENT_ROLES.map((r) => ({ id: r.id, name: r.name, kind: "chat" as const })),
+  { id: "sentence_parser", name: "拆句教练", kind: "chat" },
+  { id: "vocab_lookup", name: "查词词典", kind: "chat" },
 ] as const;
 
 /** 八大题型 */

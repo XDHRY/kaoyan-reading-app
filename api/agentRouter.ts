@@ -1,11 +1,14 @@
 import { z } from "zod";
-import { eq, asc, desc } from "drizzle-orm";
-import { createRouter, publicQuery } from "./middleware";
+import { and, eq, asc, desc } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
+import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems } from "@db/schema";
+import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs } from "@db/schema";
 import { callChat, resolveBinding } from "./channelRouter";
 import { getActivePrompt } from "./contentRouter";
 import { buildMethodContext } from "./lib/methodKnowledge";
+import { runPipelineJob } from "./lib/pipelineRunner";
+import { loadContent } from "./lib/agentCore";
 import type { ChatMessage } from "./llm/client";
 
 /** 从审题结果提取题型集合，用于知识引擎精准装配 */
@@ -103,6 +106,73 @@ const FALLBACK_PROMPTS: Record<string, string> = {
 const MAX_RETRY = 2;
 
 export const agentRouter = createRouter({
+  /** 启动解析任务（后台执行，立即返回任务号；同一用户同篇未完成任务复用） */
+  startPipeline: privateQuery
+    .input(
+      z.object({
+        kind: z.enum(["exam", "generated"]).default("exam"),
+        refId: z.number(),
+        answers: z.record(z.string(), z.string()).optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      const running = await db.query.pipelineJobs.findFirst({
+        where: and(
+          eq(pipelineJobs.userId, ctx.user.id),
+          eq(pipelineJobs.kind, input.kind),
+          eq(pipelineJobs.refId, input.refId),
+          eq(pipelineJobs.status, "running"),
+        ),
+      });
+      if (running) return { jobId: running.id, reused: true };
+      const [{ id }] = await db
+        .insert(pipelineJobs)
+        .values({
+          userId: ctx.user.id,
+          kind: input.kind,
+          refId: input.refId,
+          stages: [],
+          payload: {},
+          answers: input.answers ?? null,
+        })
+        .$returningId();
+      void runPipelineJob(id);
+      return { jobId: id, reused: false };
+    }),
+
+  /** 轮询任务状态（本人或管理员可见） */
+  pipelineStatus: privateQuery.input(z.object({ id: z.number() })).query(async ({ ctx, input }) => {
+    const db = getDb();
+    const job = await db.query.pipelineJobs.findFirst({ where: eq(pipelineJobs.id, input.id) });
+    if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "任务不存在" });
+    if (job.userId !== ctx.user.id && ctx.user.role !== "admin") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "无权查看该任务" });
+    }
+    return job;
+  }),
+
+  /** 从断点重试（已完成的阶段自动跳过） */
+  retryPipeline: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const db = getDb();
+    const job = await db.query.pipelineJobs.findFirst({ where: eq(pipelineJobs.id, input.id) });
+    if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "任务不存在" });
+    if (job.userId !== ctx.user.id && ctx.user.role !== "admin") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该任务" });
+    }
+    if (job.status === "running") return { ok: true, already: true };
+    // 失败的阶段重置为 pending，payload 中已有产物会被执行器跳过
+    const stages = job.stages.map((s) =>
+      s.status === "error" ? { ...s, status: "pending" as const, error: undefined } : s,
+    );
+    await db
+      .update(pipelineJobs)
+      .set({ status: "running", errorMsg: "", stages })
+      .where(eq(pipelineJobs.id, job.id));
+    void runPipelineJob(job.id);
+    return { ok: true };
+  }),
+
   /** A1 结构分析 */
   analyzeStructure: publicQuery
     .input(z.object({ passageId: z.number() }))
@@ -240,64 +310,76 @@ export const agentRouter = createRouter({
       };
     }),
 
-  /** 保存解析产物 + 做题记录（含错题自动入册） */
+  /** 保存解析产物 + 做题记录（含错题自动入册；skipAnalysis=任务流已归档时跳过） */
   saveResult: publicQuery
     .input(
       z.object({
+        kind: z.enum(["exam", "generated"]).default("exam"),
         passageId: z.number(),
         payload: z.record(z.string(), z.unknown()),
         modelUsed: z.string(),
         userId: z.number().optional(),
         answers: z.record(z.string(), z.string()).optional(),
         verdicts: z.record(z.string(), z.boolean()).optional(),
-        /** AI 解题结果，用于错题入册取正确答案与题型 */
         solvedItems: z
           .array(z.object({ qNo: z.number(), answer: z.string(), qType: z.string().optional() }))
           .optional(),
         durationSec: z.number().optional(),
+        skipAnalysis: z.boolean().default(false),
       }),
     )
     .mutation(async ({ input }) => {
       const db = getDb();
-      await db.insert(analyses).values({
-        passageId: input.passageId,
-        payload: input.payload,
-        modelUsed: input.modelUsed,
-      });
+      if (!input.skipAnalysis) {
+        await db.insert(analyses).values({
+          source: input.kind,
+          passageId: input.passageId,
+          payload: input.payload,
+          modelUsed: input.modelUsed,
+        });
+      }
       if (input.answers) {
         await db.insert(practiceRecords).values({
           userId: input.userId ?? null,
-          source: "exam",
+          source: input.kind,
           passageId: input.passageId,
           answers: input.answers,
           verdicts: input.verdicts ?? null,
           durationSec: input.durationSec ?? null,
         });
-        // 错题自动入册（同一用户同一题只留最新一条）
+        // 错题自动入册（同一用户同一题只留最新一条；真题/生成题通用）
         if (input.userId && input.verdicts) {
-          const qs = await db.select().from(questions).where(eq(questions.passageId, input.passageId));
-          for (const q of qs) {
-            const mine = input.answers[String(q.id)];
-            const ok = input.verdicts[String(q.id)];
+          const content = await loadContent(input.kind, input.passageId);
+          for (const q of content.questions) {
+            const mine = input.answers[q.key];
+            const ok = input.verdicts[q.key];
             if (!mine || ok !== false) continue;
             const solved = input.solvedItems?.find((s) => s.qNo === q.qNo);
             const correctAnswer = solved?.answer ?? q.answer ?? "";
             if (!correctAnswer) continue;
             const existing = await db.query.wrongItems.findFirst({
-              where: (t, { and, eq: e }) =>
-                and(e(t.userId, input.userId!), e(t.source, "exam"), e(t.questionId, q.id)),
+              where: (t, { and, eq: e, isNull }) =>
+                input.kind === "exam"
+                  ? and(e(t.userId, input.userId!), e(t.source, "exam"), e(t.questionId, Number(q.key)))
+                  : and(
+                      e(t.userId, input.userId!),
+                      e(t.source, "generated"),
+                      e(t.refId, input.passageId),
+                      e(t.qNo, q.qNo),
+                      isNull(t.questionId),
+                    ),
             });
             if (existing) {
               await db
                 .update(wrongItems)
-                .set({ myAnswer: mine, correctAnswer, mastered: false })
+                .set({ myAnswer: mine, correctAnswer, mastered: false, attempts: existing.attempts + 1 })
                 .where(eq(wrongItems.id, existing.id));
             } else {
               await db.insert(wrongItems).values({
                 userId: input.userId,
-                source: "exam",
+                source: input.kind,
                 refId: input.passageId,
-                questionId: q.id,
+                questionId: input.kind === "exam" ? Number(q.key) : null,
                 qNo: q.qNo,
                 qType: q.qType,
                 stem: q.stem,
@@ -312,15 +394,17 @@ export const agentRouter = createRouter({
       return { ok: true };
     }),
 
-  /** 历史解析列表 */
-  analysisList: publicQuery.input(z.object({ passageId: z.number() })).query(async ({ input }) => {
-    const db = getDb();
-    return db
-      .select()
-      .from(analyses)
-      .where(eq(analyses.passageId, input.passageId))
-      .orderBy(desc(analyses.createdAt));
-  }),
+  /** 历史解析列表（真题/生成题按 source 区分） */
+  analysisList: publicQuery
+    .input(z.object({ kind: z.enum(["exam", "generated"]).default("exam"), passageId: z.number() }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      return db
+        .select()
+        .from(analyses)
+        .where(and(eq(analyses.source, input.kind), eq(analyses.passageId, input.passageId)))
+        .orderBy(desc(analyses.createdAt));
+    }),
 
   /** 学习统计（仪表盘 + 统计页四图） */
   stats: publicQuery.input(z.object({ userId: z.number().optional() }).optional()).query(async ({ input }) => {

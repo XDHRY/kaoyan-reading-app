@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import {
@@ -11,6 +11,7 @@ import {
   vocabItems,
   wrongItems,
   practiceRecords,
+  siteSettings,
   type User,
 } from "@db/schema";
 import {
@@ -33,6 +34,7 @@ function sanitize(u: User) {
     name: u.name,
     avatarChar: u.avatarChar || u.name.charAt(0),
     hasRecovery: !!u.recoveryQuestion,
+    role: u.role ?? "user",
     createdAt: u.createdAt,
   };
 }
@@ -53,6 +55,16 @@ const passwordSchema = z
   .min(6, "密码至少 6 位")
   .max(64, "密码最长 64 位");
 
+/** 站点开关读取 */
+export async function getSetting(k: string, fallback = ""): Promise<string> {
+  const db = getDb();
+  const row = await db.query.siteSettings.findFirst({ where: eq(siteSettings.k, k) });
+  return row?.v ?? fallback;
+}
+
+/** 开关值宽松判真：兼容 "1"/"true" */
+export const settingOn = (v: string) => v === "1" || v === "true";
+
 export const authRouter = createRouter({
   /** 注册：昵称 + 密码 + 密保问题/答案 */
   register: publicQuery
@@ -69,6 +81,12 @@ export const authRouter = createRouter({
       const db = getDb();
       const name = input.name.trim();
       const existing = await db.query.users.findFirst({ where: eq(users.name, name) });
+      if (!existing) {
+        const open = await getSetting("registration_open", "1");
+        if (!settingOn(open)) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "管理员已暂时关闭新用户注册" });
+        }
+      }
       if (existing) {
         if (existing.passwordHash) {
           throw new TRPCError({ code: "CONFLICT", message: "该昵称已被注册，请直接登录或更换昵称" });
@@ -134,6 +152,12 @@ export const authRouter = createRouter({
 
   /** 当前登录状态 */
   me: publicQuery.query(({ ctx }) => (ctx.user ? sanitize(ctx.user) : null)),
+
+  /** 公开站点信息（注册开关、公告） */
+  siteInfo: publicQuery.query(async () => ({
+    registrationOpen: settingOn(await getSetting("registration_open", "1")),
+    announcement: await getSetting("announcement", ""),
+  })),
 
   logout: publicQuery.mutation(async ({ ctx }) => {
     const token = ctx.req.headers.get("x-session-token");

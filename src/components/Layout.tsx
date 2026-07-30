@@ -48,6 +48,15 @@ function UserBadge() {
           >
             我的统计
           </Link>
+          {user.role === "admin" && (
+            <Link
+              to="/admin"
+              onClick={() => setOpen(false)}
+              className="block w-full text-left px-3 py-2 text-[14px] rounded-[2px] text-[var(--vermilion)] font-bold hover:bg-[var(--paper-deep)]"
+            >
+              管理中心 ⚑
+            </Link>
+          )}
           <button
             onClick={() => { void logout(); setOpen(false); }}
             className="w-full text-left px-3 py-2 text-[13px] text-[var(--ink-3)] border-t border-[var(--line)] mt-1"
@@ -64,6 +73,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const [modelOpen, setModelOpen] = useState(false);
   const { label: fsLabel, cycle } = useFontSize();
+  const { user } = useUser();
+  const navItems = user?.role === "admin" ? [...NAV, { to: "/admin", label: "管理" }] : NAV;
 
   useEffect(() => {
     document.body.classList.add("paper-grain");
@@ -87,7 +98,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </div>
           </Link>
           <nav className="flex-1 flex items-center gap-0.5 overflow-x-auto">
-            {NAV.map((n) => (
+            {navItems.map((n) => (
               <NavLink
                 key={n.to}
                 to={n.to}

@@ -1,0 +1,262 @@
+import { eq } from "drizzle-orm";
+import { getDb } from "../queries/connection";
+import { pipelineJobs, methodClauses, analyses, type PipelineJob } from "@db/schema";
+import { buildMethodContext } from "./methodKnowledge";
+import {
+  loadContent,
+  passageTextOf,
+  FALLBACK_PROMPTS,
+  chatJson,
+  promptOf,
+  extractQTypes,
+  type ContentPack,
+} from "./agentCore";
+
+type StageRec = { stage: string; status: "pending" | "running" | "ok" | "error"; startedAt?: number; elapsedMs?: number; error?: string };
+
+const MAX_RETRY = 2;
+const STAGE_ORDER = ["structure", "question", "locate", "solve", "crosscheck"];
+
+/** methodRefs 服务端校验：剔除幻觉条款 ID */
+async function sanitizeMethodRefs(solved: Record<string, unknown>[]): Promise<void> {
+  const db = getDb();
+  const valid = new Set((await db.select({ id: methodClauses.clauseId }).from(methodClauses)).map((r) => r.id));
+  for (const item of solved) {
+    const refs = item.methodRefs as { clauseId?: string }[] | undefined;
+    if (Array.isArray(refs)) {
+      item.methodRefs = refs.filter((r) => r.clauseId && valid.has(r.clauseId));
+    }
+  }
+}
+
+async function save(jobId: number, patch: Partial<PipelineJob>) {
+  const db = getDb();
+  await db.update(pipelineJobs).set(patch).where(eq(pipelineJobs.id, jobId));
+}
+
+/**
+ * 后台执行解析流水线（断点续跑：payload 中已有的阶段直接跳过）。
+ * 绝不抛出：失败写入 job.status='error'。
+ */
+export async function runPipelineJob(jobId: number): Promise<void> {
+  const db = getDb();
+  const job = await db.query.pipelineJobs.findFirst({ where: eq(pipelineJobs.id, jobId) });
+  if (!job || job.status === "done") return;
+  const uid = job.userId ?? undefined;
+  const stages: StageRec[] = job.stages.length
+    ? job.stages
+    : STAGE_ORDER.map((s) => ({ stage: s, status: "pending" as const }));
+  const payload: Record<string, unknown> = { ...(job.payload ?? {}) };
+
+  const setStage = async (stage: string, status: StageRec["status"], extra: Partial<StageRec> = {}) => {
+    const rec = stages.find((s) => s.stage === stage)!;
+    rec.status = status;
+    if (status === "running") rec.startedAt = Date.now();
+    Object.assign(rec, extra);
+    await save(jobId, { stage, stages, payload });
+  };
+
+  try {
+    const content: ContentPack = await loadContent(job.kind, job.refId);
+    const text = passageTextOf(content.paragraphs);
+    const qText = content.questions
+      .map((q) => `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`)
+      .join("\n\n");
+    const qTypes = payload.qAnalysis ? extractQTypes(payload.qAnalysis as Record<string, unknown>[]) : [];
+
+    // —— 阶段 1+2：结构与审题（并行）——
+    if (!payload.structure || !payload.qAnalysis) {
+      const t0 = Date.now();
+      await setStage("structure", "running");
+      await setStage("question", "running");
+      try {
+        const [structRes, qaRes] = await Promise.all([
+          payload.structure
+            ? Promise.resolve(null)
+            : chatJson<Record<string, unknown>>(
+                "agent_structure",
+                (await promptOf("agent_structure", FALLBACK_PROMPTS.agent_structure, uid)) +
+                  (await buildMethodContext("agent_structure")),
+                text,
+                { userId: uid },
+              ),
+          payload.qAnalysis
+            ? Promise.resolve(null)
+            : chatJson<{ items: Record<string, unknown>[] }>(
+                "agent_question",
+                (await promptOf("agent_question", FALLBACK_PROMPTS.agent_question, uid)) +
+                  (await buildMethodContext("agent_question")),
+                `文章：\n${text}\n\n题目：\n${qText}`,
+                { userId: uid },
+              ),
+        ]);
+        if (structRes) {
+          payload.structure = structRes.data;
+          payload.modelStructure = structRes.model;
+        }
+        if (qaRes) {
+          payload.qAnalysis = qaRes.data.items;
+          payload.modelQuestion = qaRes.model;
+        }
+        const el = Date.now() - t0;
+        await setStage("structure", "ok", { elapsedMs: el });
+        await setStage("question", "ok", { elapsedMs: el });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        await setStage("structure", "error", { error: msg });
+        await setStage("question", "error", { error: msg });
+        throw e;
+      }
+    }
+
+    const effectiveQTypes = qTypes.length
+      ? qTypes
+      : extractQTypes(payload.qAnalysis as Record<string, unknown>[]);
+
+    // —— 阶段 3：定位 ——
+    if (!payload.locate) {
+      const t0 = Date.now();
+      await setStage("locate", "running");
+      try {
+        const res = await chatJson<{ items: Record<string, unknown>[] }>(
+          "agent_locator",
+          (await promptOf("agent_locator", FALLBACK_PROMPTS.agent_locator, uid)) +
+            (await buildMethodContext("agent_locator", effectiveQTypes)),
+          `文章：\n${text}\n\n审题结果：\n${JSON.stringify(payload.qAnalysis, null, 2)}`,
+          { maxTokens: 16384, userId: uid },
+        );
+        payload.locate = res.data.items;
+        payload.modelLocate = res.model;
+        await setStage("locate", "ok", { elapsedMs: Date.now() - t0 });
+      } catch (e) {
+        await setStage("locate", "error", { error: e instanceof Error ? e.message : String(e) });
+        throw e;
+      }
+    }
+
+    // —— 阶段 4：解题 + 校验（打回重跑）——
+    if (!payload.solved) {
+      const t0 = Date.now();
+      await setStage("solve", "running");
+      try {
+        const solverSystem =
+          (await promptOf("agent_solver", FALLBACK_PROMPTS.agent_solver, uid)) +
+          (await buildMethodContext("agent_solver", effectiveQTypes));
+        const reviewerSystem =
+          (await promptOf("agent_reviewer", FALLBACK_PROMPTS.agent_reviewer, uid)) +
+          (await buildMethodContext("agent_reviewer"));
+        const baseUser = `文章：\n${text}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(payload.qAnalysis)}\n\n定位结果：\n${JSON.stringify(payload.locate)}`;
+        let solveData: { items: Record<string, unknown>[] } | null = null;
+        let reviewData: Record<string, unknown> = { pass: true, issues: [], comment: "" };
+        const trace: { stage: string; ok: boolean; note: string }[] = [];
+        let fixNote = "";
+        let lastModel = "";
+        for (let attempt = 0; attempt <= MAX_RETRY; attempt++) {
+          const solved = await chatJson<{ items: Record<string, unknown>[] }>(
+            "agent_solver",
+            solverSystem,
+            baseUser + fixNote,
+            { maxTokens: 16384, userId: uid },
+          );
+          solveData = solved.data;
+          lastModel = solved.model;
+          trace.push({ stage: "solve", ok: true, note: attempt === 0 ? "首次解题" : `第${attempt}次打回重解` });
+          const reviewed = await chatJson<Record<string, unknown>>(
+            "agent_reviewer",
+            reviewerSystem,
+            `文章：\n${text}\n\n题目：\n${qText}\n\n审题：\n${JSON.stringify(payload.qAnalysis)}\n\n定位：\n${JSON.stringify(payload.locate)}\n\n解题：\n${JSON.stringify(solveData)}`,
+            { maxTokens: 16384, userId: uid },
+          );
+          reviewData = reviewed.data;
+          const pass = reviewData.pass === true;
+          trace.push({
+            stage: "review",
+            ok: pass,
+            note: pass ? "校验通过" : `校验打回：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
+          });
+          if (pass) break;
+          fixNote = `\n\n校验官打回意见（请修正后重新解题）：\n${JSON.stringify(reviewData.issues ?? [])}`;
+        }
+        await sanitizeMethodRefs(solveData!.items);
+        payload.solved = solveData!.items;
+        payload.review = reviewData;
+        payload.trace = trace;
+        payload.modelSolve = lastModel;
+
+        // 判分
+        if (job.answers) {
+          const verdicts: Record<string, boolean> = {};
+          for (const item of solveData!.items as { qNo: number; answer: string }[]) {
+            const q = content.questions.find((x) => x.qNo === item.qNo);
+            const mine = q ? job.answers[q.key] : undefined;
+            if (q && mine) verdicts[q.key] = mine === item.answer;
+          }
+          payload.verdicts = verdicts;
+        }
+        await setStage("solve", "ok", { elapsedMs: Date.now() - t0 });
+      } catch (e) {
+        await setStage("solve", "error", { error: e instanceof Error ? e.message : String(e) });
+        throw e;
+      }
+    }
+
+    // —— 阶段 5：交叉验证（第二模型陪审团；失败不阻塞）——
+    if (!payload.crosscheck) {
+      const t0 = Date.now();
+      await setStage("crosscheck", "running");
+      try {
+        const solved = payload.solved as { qNo: number; answer: string }[];
+        const locate = payload.locate as Record<string, unknown>[];
+        const res = await chatJson<{ items: { qNo: number; answer: string; why?: string }[] }>(
+          "agent_crosscheck",
+          (await promptOf("agent_crosscheck", FALLBACK_PROMPTS.agent_crosscheck, uid)) +
+            (await buildMethodContext("agent_reviewer")),
+          `文章：\n${text}\n\n题目：\n${qText}\n\n定位证据：\n${JSON.stringify(locate)}`,
+          { maxTokens: 4096, userId: uid },
+        );
+        const flags = res.data.items
+          .map((c) => {
+            const mine = solved.find((s) => s.qNo === c.qNo);
+            return {
+              qNo: c.qNo,
+              crossAnswer: c.answer,
+              why: c.why ?? "",
+              agree: mine ? mine.answer === c.answer : null,
+            };
+          })
+          .filter((x) => x.agree !== null);
+        payload.crosscheck = { items: flags, model: res.model, disagree: flags.filter((f) => f.agree === false).length };
+        await setStage("crosscheck", "ok", { elapsedMs: Date.now() - t0 });
+      } catch (e) {
+        // 交叉验证是增强项：失败降级为跳过，不拖垮整条流水线
+        payload.crosscheck = { skipped: true, reason: e instanceof Error ? e.message.slice(0, 200) : String(e) };
+        await setStage("crosscheck", "ok", { elapsedMs: Date.now() - t0, error: "已跳过" });
+      }
+    }
+
+    // 归档解析产物
+    await db.insert(analyses).values({
+      source: job.kind,
+      passageId: job.refId,
+      payload: {
+        structure: payload.structure,
+        questionAnalysis: payload.qAnalysis,
+        locateResult: payload.locate,
+        solved: payload.solved,
+        review: payload.review,
+        crosscheck: payload.crosscheck,
+      },
+      modelUsed: `pipeline:${[payload.modelStructure, payload.modelQuestion, payload.modelLocate, payload.modelSolve]
+        .filter(Boolean)
+        .join(" | ")}`,
+    });
+    await save(jobId, { status: "done", stage: "done", payload, stages });
+  } catch (e) {
+    await save(jobId, {
+      status: "error",
+      errorMsg: (e instanceof Error ? e.message : String(e)).slice(0, 500),
+      payload,
+      stages,
+    });
+  }
+}

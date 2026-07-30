@@ -5,11 +5,13 @@ import { agentRouter } from "./agentRouter";
 import { userRouter, vocabRouter, wrongRouter } from "./learnRouter";
 import { authRouter } from "./authRouter";
 import { methodRouter } from "./methodRouter";
+import { adminRouter } from "./adminRouter";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
   auth: authRouter,
   method: methodRouter,
+  admin: adminRouter,
   channel: channelRouter,
   knowledge: knowledgeRouter,
   passage: passageRouter,
