@@ -3,11 +3,14 @@ import { trpc } from "@/providers/trpc";
 import { BrushTitle, InkReveal, PaperCard, StatusDot } from "@/components/ink/decor";
 import { ModelManager } from "@/components/ModelManager";
 import { BINDING_ROLES } from "@contracts/types";
+import { useUser } from "@/hooks/useUser";
 
 const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 
 function BindingsPanel() {
   const utils = trpc.useUtils();
+  const { user } = useUser();
+  const [personal, setPersonal] = useState(false);
   const { data: channels } = trpc.channel.list.useQuery();
   const { data: bindings } = trpc.channel.listBindings.useQuery();
   const setBinding = trpc.channel.setBinding.useMutation({
@@ -16,13 +19,24 @@ function BindingsPanel() {
 
   return (
     <PaperCard className="p-5">
-      <div className="font-bold text-[17px] mb-1">智能体模型绑定</div>
+      <div className="flex items-center justify-between flex-wrap gap-2 mb-1">
+        <div className="font-bold text-[17px]">智能体模型绑定</div>
+        {user && (
+          <label className="flex items-center gap-1.5 text-[13px] text-[var(--ink-2)] cursor-pointer">
+            <input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />
+            配置我的个人覆盖（仅对我生效）
+          </label>
+        )}
+      </div>
       <p className="text-[13px] text-[var(--ink-3)] mb-4">
         每个 AI 角色可单独绑定不同渠道的不同模型，并可覆盖思考强度——粗活用低配省钱，校验用顶配拉满。
+        {personal && <span className="text-[var(--vermilion)]"> 当前正在编辑你的个人覆盖。</span>}
       </p>
       <div className="space-y-3">
         {BINDING_ROLES.map((r) => {
-          const b = bindings?.find((x) => x.role === r.id);
+          const b = personal
+            ? bindings?.find((x) => x.role === r.id && x.userId === user?.id)
+            : bindings?.find((x) => x.role === r.id && x.userId === null);
           const chs = (channels ?? []).filter((c) => c.kind === r.kind && c.enabled);
           const isChat = r.kind === "chat";
           return (
@@ -37,7 +51,7 @@ function BindingsPanel() {
                 onChange={(e) => {
                   const [cid, model] = e.target.value.split("::");
                   if (cid && model) {
-                    setBinding.mutate({ role: r.id, channelId: Number(cid), model, reasoningEffort: (b?.reasoningEffort ?? null) as (typeof EFFORTS)[number] | null });
+                    setBinding.mutate({ role: r.id, channelId: Number(cid), model, reasoningEffort: (b?.reasoningEffort ?? null) as (typeof EFFORTS)[number] | null, personal });
                   }
                 }}
               >
@@ -65,6 +79,7 @@ function BindingsPanel() {
                       channelId: b.channelId,
                       model: b.model,
                       reasoningEffort: (e.target.value || null) as (typeof EFFORTS)[number] | null,
+                      personal,
                     });
                   }}
                 >

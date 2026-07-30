@@ -2,19 +2,31 @@ import { z } from "zod";
 import { eq, asc, desc } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { passages, questions, analyses, practiceRecords, generatedSets, knowledgeCards, wrongItems } from "@db/schema";
+import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems } from "@db/schema";
 import { callChat, resolveBinding } from "./channelRouter";
 import { getActivePrompt } from "./contentRouter";
+import { buildMethodContext } from "./lib/methodKnowledge";
 import type { ChatMessage } from "./llm/client";
+
+/** 从审题结果提取题型集合，用于知识引擎精准装配 */
+function extractQTypes(questionAnalysis: Record<string, unknown>[]): string[] {
+  return Array.from(
+    new Set(
+      questionAnalysis
+        .map((i) => String((i as { qType?: string }).qType ?? ""))
+        .filter((t) => t && t !== "unknown"),
+    ),
+  );
+}
 
 /** 让模型只输出 JSON，并容错解析 */
 async function chatJson<T>(
   role: string,
   system: string,
   user: string,
-  opts: { maxTokens?: number } = {},
+  opts: { maxTokens?: number; userId?: number } = {},
 ): Promise<{ data: T; model: string }> {
-  const resolved = await resolveBinding(role, "chat");
+  const resolved = await resolveBinding(role, "chat", opts.userId);
   if (!resolved) throw new Error(`角色 ${role} 没有可用的渠道绑定，请到设置中心配置`);
   const messages: ChatMessage[] = [
     { role: "system", content: system + "\n\n只输出合法 JSON，不要输出任何其他文字、解释或代码块标记。" },
@@ -37,21 +49,11 @@ async function chatJson<T>(
   }
 }
 
-async function promptOf(role: string, fallback: string): Promise<string> {
-  return (await getActivePrompt(role)) ?? fallback;
+async function promptOf(role: string, fallback: string, userId?: number): Promise<string> {
+  return (await getActivePrompt(role, userId)) ?? fallback;
 }
 
-/** 把方法论知识库注入提示词（相关节点） */
-async function methodologyContext(): Promise<string> {
-  const db = getDb();
-  const cards = await db.select().from(knowledgeCards);
-  const lines = cards.map((c) => {
-    const pts = c.points.map((p) => `  - ${p.zh}（${p.en}）`).join("\n");
-    const cs = c.cautions.map((p) => `  ! ${p.zh}（${p.en}）`).join("\n");
-    return `【${c.nodeId} ${c.title} / ${c.titleEn}】\n${pts}${cs ? "\n" + cs : ""}`;
-  });
-  return lines.join("\n\n");
-}
+
 
 function passageText(p: typeof passages.$inferSelect): string {
   return p.paragraphs.map((para, i) => `[第${i + 1}段] ${para}`).join("\n\n");
@@ -85,7 +87,8 @@ const FALLBACK_PROMPTS: Record<string, string> = {
 方法：先用易错对比点（因果/否定/时间/比较级/最高级/方向趋势/情感正负/静动态/人物身份/金钱线索）排除；再用成分优先级（主语＞谓语＞宾语＞修饰）比对。
 正确项特征优先级：同义改写＞概括总结＞逻辑反向＞中心主旨词保底。
 错误项类型：正反混淆/偷换概念/答非所问/无中生有/过于绝对。
-输出 JSON：{"items": [{"qNo": 题号, "answer": "A/B/C/D", "answerFeature": "正确项特征（同义改写等）", "answerZh": "正确选项汉语翻译", "evidence": "原文证据句", "evidenceZh": "证据句汉语翻译", "options": [{"label": "A", "verdict": "对/错", "flawType": "错误类型或空", "analysis": "逐项分析（中文，60字内）"}], "reasoning": "解题完整思路（中文，150字内）"}]}`,
+每题必须注明你应用了知识库中的哪些方法条款："methodRefs": [{"clauseId": "条款标识（知识库中〔〕内的ID，如 O-wrong-reverse、L-turn、T-example-solve）", "title": "条款名", "applied": "本题如何应用该条款（中文，40字内）"}]，至少 1 条、至多 3 条，必须真实对应你的解题过程。
+输出 JSON：{"items": [{"qNo": 题号, "answer": "A/B/C/D", "answerFeature": "正确项特征（同义改写等）", "answerZh": "正确选项汉语翻译", "evidence": "原文证据句", "evidenceZh": "证据句汉语翻译", "methodRefs": [{"clauseId": "", "title": "", "applied": ""}], "options": [{"label": "A", "verdict": "对/错", "flawType": "错误类型或空", "analysis": "逐项分析（中文，60字内）"}], "reasoning": "解题完整思路（中文，150字内）"}]}`,
   agent_reviewer: `你是考研英语阅读的校验官。任务：复核审题、定位、解题三个环节。
 检查点：1) 题型判定是否符合标志词；2) 定位句是否与题干真正对应、范围是否符合题型规则；3) 答案在原文是否有明确证据；4) 干扰项分析是否成立；5) 中文讲解部分零基础小白能否看懂。
 注意：定位词、题型标志词、定位句本身必须是英文原文，这是规则，不得以此为由打回。只有"讲解性文字"里的英文术语才要求附中文翻译。
@@ -103,13 +106,17 @@ export const agentRouter = createRouter({
   /** A1 结构分析 */
   analyzeStructure: publicQuery
     .input(z.object({ passageId: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const { passage } = await loadPassage(input.passageId);
-      const system = await promptOf("agent_structure", FALLBACK_PROMPTS.agent_structure);
+      const uid = ctx.user?.id;
+      const system =
+        (await promptOf("agent_structure", FALLBACK_PROMPTS.agent_structure, uid)) +
+        (await buildMethodContext("agent_structure"));
       const { data, model } = await chatJson<Record<string, unknown>>(
         "agent_structure",
         system,
         passageText(passage),
+        { userId: uid },
       );
       return { structure: data, model };
     }),
@@ -117,9 +124,12 @@ export const agentRouter = createRouter({
   /** A2 审题（一次审全部题） */
   analyzeQuestions: publicQuery
     .input(z.object({ passageId: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const { passage, questions: qs } = await loadPassage(input.passageId);
-      const system = await promptOf("agent_question", FALLBACK_PROMPTS.agent_question);
+      const uid = ctx.user?.id;
+      const system =
+        (await promptOf("agent_question", FALLBACK_PROMPTS.agent_question, uid)) +
+        (await buildMethodContext("agent_question"));
       const qText = qs
         .map((q) => `第${q.qNo}题：${q.stem}\n选项：${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join(" / ")}`)
         .join("\n\n");
@@ -127,6 +137,7 @@ export const agentRouter = createRouter({
         "agent_question",
         system,
         `文章：\n${passageText(passage)}\n\n题目：\n${qText}`,
+        { userId: uid },
       );
       return { items: data.items, model };
     }),
@@ -134,13 +145,17 @@ export const agentRouter = createRouter({
   /** A3 定位 */
   locate: publicQuery
     .input(z.object({ passageId: z.number(), questionAnalysis: z.array(z.record(z.string(), z.unknown())) }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const { passage } = await loadPassage(input.passageId);
-      const system = await promptOf("agent_locator", FALLBACK_PROMPTS.agent_locator);
+      const uid = ctx.user?.id;
+      const system =
+        (await promptOf("agent_locator", FALLBACK_PROMPTS.agent_locator, uid)) +
+        (await buildMethodContext("agent_locator", extractQTypes(input.questionAnalysis)));
       const { data, model } = await chatJson<{ items: unknown[] }>(
         "agent_locator",
         system,
         `文章：\n${passageText(passage)}\n\n审题结果：\n${JSON.stringify(input.questionAnalysis, null, 2)}`,
+        { userId: uid },
       );
       return { items: data.items, model };
     }),
@@ -156,10 +171,16 @@ export const agentRouter = createRouter({
         userAnswers: z.record(z.string(), z.string()).optional(),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const { passage, questions: qs } = await loadPassage(input.passageId);
-      const solverSystem = await promptOf("agent_solver", FALLBACK_PROMPTS.agent_solver);
-      const reviewerSystem = await promptOf("agent_reviewer", FALLBACK_PROMPTS.agent_reviewer);
+      const uid = ctx.user?.id;
+      const qTypes = extractQTypes(input.questionAnalysis);
+      const solverSystem =
+        (await promptOf("agent_solver", FALLBACK_PROMPTS.agent_solver, uid)) +
+        (await buildMethodContext("agent_solver", qTypes));
+      const reviewerSystem =
+        (await promptOf("agent_reviewer", FALLBACK_PROMPTS.agent_reviewer, uid)) +
+        (await buildMethodContext("agent_reviewer"));
       const qText = qs
         .map((q) => `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`)
         .join("\n\n");
@@ -176,7 +197,7 @@ export const agentRouter = createRouter({
           "agent_solver",
           solverSystem,
           baseUser + fixNote,
-          { maxTokens: 16384 },
+          { maxTokens: 16384, userId: uid },
         );
         solveData = solved.data;
         lastModel = solved.model;
@@ -443,15 +464,16 @@ export const agentRouter = createRouter({
         userId: z.number().optional(),
       }),
     )
-    .mutation(async ({ input }) => {
-      const system = await promptOf("agent_generator", FALLBACK_PROMPTS.agent_generator);
-      const methodology = await methodologyContext();
+    .mutation(async ({ ctx, input }) => {
+      const uid = ctx.user?.id;
+      const system = await promptOf("agent_generator", FALLBACK_PROMPTS.agent_generator, uid);
+      const methodology = await buildMethodContext("agent_generator", input.focusTypes);
       const difficultyZh = { easy: "偏简单（词汇友好）", medium: "标准考研难度", hard: "偏难（长难句多）" }[input.difficulty];
       const { data, model } = await chatJson<Record<string, unknown>>(
         "agent_generator",
         system,
         `话题：${input.topic}\n难度：${difficultyZh}\n${input.focusTypes.length ? `重点题型：${input.focusTypes.join("、")}` : ""}\n\n方法论参考：\n${methodology}`,
-        { maxTokens: 16384 },
+        { maxTokens: 16384, userId: uid },
       );
       const db = getDb();
       const [{ id }] = await db

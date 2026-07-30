@@ -152,7 +152,7 @@ export default function SopPage() {
         <p className="text-center text-[14px] text-[var(--ink-3)] mb-8">第二步判题型后，进入对应分支</p>
         <div className="grid md:grid-cols-2 gap-4">
           {subCards.map((c) => (
-            <PaperCard key={c.nodeId} className="p-5" onClick={() => setOpen(open === c.nodeId ? null : c.nodeId)}>
+            <PaperCard key={c.nodeId} id={c.nodeId} className="p-5 scroll-mt-24" onClick={() => setOpen(open === c.nodeId ? null : c.nodeId)}>
               <div className="flex items-baseline justify-between">
                 <div>
                   <span className="font-bold text-[17px]">{c.title}</span>
@@ -174,7 +174,7 @@ export default function SopPage() {
       <InkReveal delay={300} className="mt-12">
         <div className="grid md:grid-cols-2 gap-4">
           {otherCards.map((c) => (
-            <PaperCard key={c.nodeId} frame className="p-5" onClick={() => setOpen(open === c.nodeId ? null : c.nodeId)}>
+            <PaperCard key={c.nodeId} id={c.nodeId} frame className="p-5 scroll-mt-24" onClick={() => setOpen(open === c.nodeId ? null : c.nodeId)}>
               <div className="flex items-baseline justify-between">
                 <span className="font-bold text-[17px]">{c.title}</span>
                 <span className="text-[12px] text-[var(--ink-3)]">{KIND_LABEL[c.kind]}</span>
@@ -190,6 +190,61 @@ export default function SopPage() {
           ))}
         </div>
       </InkReveal>
+
+      {/* 笔记条款库：驱动 AI 教练的知识引擎 */}
+      <ClauseLibrary />
     </div>
+  );
+}
+
+const DOMAIN_LABEL: Record<string, string> = {
+  structure: "篇章结构",
+  step: "做题六步",
+  type: "八大题型",
+  logic: "六大逻辑",
+  option: "选项特征",
+  sentence: "长难句",
+};
+
+function ClauseLibrary() {
+  const { data: clauses } = trpc.method.clauses.useQuery(undefined, { staleTime: Infinity });
+  const [domain, setDomain] = useState("structure");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const list = (clauses ?? []).filter((c) => c.domain === domain);
+
+  return (
+    <InkReveal delay={350} className="mt-16">
+      <h2 className="text-[26px] font-bold mb-2 text-center">
+        <BrushTitle>笔记条款库 · 驱动 AI 教练的知识引擎</BrushTitle>
+      </h2>
+      <p className="text-center text-[14px] text-[var(--ink-3)] mb-6">
+        你的《考研传统阅读》笔记已结构化为 {clauses?.length ?? "…"} 条方法条款，逐条注入审题官、定位官、解题官等 AI 角色
+      </p>
+      <div className="flex flex-wrap justify-center gap-2 mb-6">
+        {Object.entries(DOMAIN_LABEL).map(([d, label]) => (
+          <button
+            key={d}
+            onClick={() => { setDomain(d); setOpenId(null); }}
+            className={`px-3.5 py-1.5 text-[14px] border rounded-[2px] ${domain === d ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)] text-[var(--ink-3)] hover:border-[var(--ink-2)]"}`}
+          >
+            {label}
+            <span className="ml-1.5 text-[11px]">{(clauses ?? []).filter((c) => c.domain === d).length}</span>
+          </button>
+        ))}
+      </div>
+      <div className="grid md:grid-cols-2 gap-3">
+        {list.map((c) => (
+          <PaperCard key={c.clauseId} className="p-4" onClick={() => setOpenId(openId === c.clauseId ? null : c.clauseId)}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-bold text-[15px]">{c.title}</span>
+              <span className="meta-label shrink-0">{c.clauseId}</span>
+            </div>
+            <p className={`text-[13.5px] text-[var(--ink-2)] leading-relaxed mt-1.5 ${openId === c.clauseId ? "" : "line-clamp-2"}`}>
+              {c.content}
+            </p>
+          </PaperCard>
+        ))}
+      </div>
+    </InkReveal>
   );
 }

@@ -18,7 +18,7 @@ const NAV = [
 ];
 
 function UserBadge() {
-  const { user, users, select, logout } = useUser();
+  const { user, logout } = useUser();
   const [open, setOpen] = useState(false);
   if (!user) return null;
   return (
@@ -28,26 +28,31 @@ function UserBadge() {
         className="flex items-center gap-2 border border-[var(--line)] rounded-full pl-1 pr-3 py-1 hover:border-[var(--ink-2)]"
       >
         <span className="w-7 h-7 rounded-full bg-[var(--vermilion)] text-[var(--paper)] flex items-center justify-center text-[14px] font-bold">
-          {user.name.slice(0, 1)}
+          {user.avatarChar || user.name.slice(0, 1)}
         </span>
         <span className="text-[14px] max-w-[80px] truncate">{user.name}</span>
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-48 bg-[var(--paper)] border-2 border-[var(--ink)] shadow-[3px_3px_0_rgba(16,16,16,0.85)] z-50 p-2">
-          {users.map((u) => (
-            <button
-              key={u.id}
-              onClick={() => { select(u); setOpen(false); }}
-              className={`w-full text-left px-3 py-2 text-[14px] rounded-[2px] hover:bg-[var(--paper-deep)] ${u.id === user.id ? "font-bold text-[var(--vermilion)]" : ""}`}
-            >
-              {u.name} {u.id === user.id && "·当前"}
-            </button>
-          ))}
+        <div className="absolute right-0 top-full mt-2 w-44 bg-[var(--paper)] border-2 border-[var(--ink)] shadow-[3px_3px_0_rgba(16,16,16,0.85)] z-50 p-2">
+          <Link
+            to="/me"
+            onClick={() => setOpen(false)}
+            className="block w-full text-left px-3 py-2 text-[14px] rounded-[2px] hover:bg-[var(--paper-deep)]"
+          >
+            个人中心
+          </Link>
+          <Link
+            to="/stats"
+            onClick={() => setOpen(false)}
+            className="block w-full text-left px-3 py-2 text-[14px] rounded-[2px] hover:bg-[var(--paper-deep)]"
+          >
+            我的统计
+          </Link>
           <button
-            onClick={() => { logout(); setOpen(false); }}
+            onClick={() => { void logout(); setOpen(false); }}
             className="w-full text-left px-3 py-2 text-[13px] text-[var(--ink-3)] border-t border-[var(--line)] mt-1"
           >
-            ＋ 新建/切换用户
+            退出登录
           </button>
         </div>
       )}

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { channels, bindings, type Channel, type ChannelConfig } from "@db/schema";
@@ -184,7 +184,7 @@ export const channelRouter = createRouter({
     return db.select().from(bindings);
   }),
 
-  /** 设置绑定（reasoningEffort 为角色覆盖值，null=跟随渠道） */
+  /** 设置绑定（reasoningEffort 为角色覆盖值，null=跟随渠道；personal=true 存为当前用户的个人覆盖） */
   setBinding: publicQuery
     .input(
       z.object({
@@ -192,16 +192,35 @@ export const channelRouter = createRouter({
         channelId: z.number(),
         model: z.string().min(1),
         reasoningEffort: effortEnum.nullable().optional(),
+        personal: z.boolean().default(false),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      await db
-        .insert(bindings)
-        .values({ ...input, reasoningEffort: input.reasoningEffort ?? null })
-        .onDuplicateKeyUpdate({
-          set: { channelId: input.channelId, model: input.model, reasoningEffort: input.reasoningEffort ?? null },
+      const userId = input.personal ? (ctx.user?.id ?? null) : null;
+      if (input.personal && !userId) throw new Error("请先登录再设置个人绑定");
+      const scope = userId
+        ? and(eq(bindings.role, input.role), eq(bindings.userId, userId))
+        : and(eq(bindings.role, input.role), isNull(bindings.userId));
+      const existing = await db.query.bindings.findFirst({ where: scope });
+      if (existing) {
+        await db
+          .update(bindings)
+          .set({
+            channelId: input.channelId,
+            model: input.model,
+            reasoningEffort: input.reasoningEffort ?? null,
+          })
+          .where(eq(bindings.id, existing.id));
+      } else {
+        await db.insert(bindings).values({
+          role: input.role,
+          channelId: input.channelId,
+          model: input.model,
+          reasoningEffort: input.reasoningEffort ?? null,
+          userId,
         });
+      }
       return { ok: true };
     }),
 
@@ -223,24 +242,37 @@ export interface ResolvedBinding {
   reasoningEffort?: string;
 }
 
-/** 内部：角色 → 渠道 + 模型，回退顺序：角色绑定 → 类型默认 → 任意可用渠道 */
-export async function resolveBinding(role: string, kind: "chat" | "image"): Promise<ResolvedBinding | null> {
+/** 内部：角色 → 渠道 + 模型，回退顺序：个人绑定 → 全站角色绑定 → 类型默认 → 任意可用渠道 */
+export async function resolveBinding(
+  role: string,
+  kind: "chat" | "image",
+  userId?: number,
+): Promise<ResolvedBinding | null> {
   const db = getDb();
-  const b = await db.query.bindings.findFirst({ where: eq(bindings.role, role) });
-  if (b) {
+  const load = async (b: typeof bindings.$inferSelect | undefined) => {
+    if (!b) return null;
     const ch = await db.query.channels.findFirst({ where: eq(channels.id, b.channelId) });
-    if (ch?.enabled) {
-      return { channel: ch, model: b.model, reasoningEffort: b.reasoningEffort ?? ch.reasoningEffort ?? undefined };
-    }
+    if (!ch?.enabled) return null;
+    return { channel: ch, model: b.model, reasoningEffort: b.reasoningEffort ?? ch.reasoningEffort ?? undefined };
+  };
+  if (userId) {
+    const mine = await db.query.bindings.findFirst({
+      where: and(eq(bindings.role, role), eq(bindings.userId, userId)),
+    });
+    const r = await load(mine);
+    if (r) return r;
   }
+  const b = await db.query.bindings.findFirst({
+    where: and(eq(bindings.role, role), isNull(bindings.userId)),
+  });
+  const r0 = await load(b);
+  if (r0) return r0;
   const fallbackRole = kind === "chat" ? "default_chat" : "default_image";
-  const fb = await db.query.bindings.findFirst({ where: eq(bindings.role, fallbackRole) });
-  if (fb) {
-    const ch = await db.query.channels.findFirst({ where: eq(channels.id, fb.channelId) });
-    if (ch?.enabled) {
-      return { channel: ch, model: fb.model, reasoningEffort: fb.reasoningEffort ?? ch.reasoningEffort ?? undefined };
-    }
-  }
+  const fb = await db.query.bindings.findFirst({
+    where: and(eq(bindings.role, fallbackRole), isNull(bindings.userId)),
+  });
+  const r1 = await load(fb);
+  if (r1) return r1;
   const anyCh = (await db.select().from(channels).where(eq(channels.kind, kind))).find((c) => c.enabled);
   if (anyCh?.models.length) {
     return { channel: anyCh, model: anyCh.models[0], reasoningEffort: anyCh.reasoningEffort ?? undefined };

@@ -1,0 +1,218 @@
+import { useState } from "react";
+import { trpc } from "@/providers/trpc";
+import { useUser } from "@/hooks/useUser";
+import { BrushTitle } from "@/components/ink/decor";
+import { Seal } from "@/components/ink/Seal";
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="ink-card p-5 md:p-6">
+      <h2 className="text-[17px] font-bold mb-4 border-l-2 border-[var(--vermilion)] pl-3">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Msg({ err, ok }: { err: string; ok: string }) {
+  if (err) return <div className="text-[13px] text-[var(--vermilion)] mt-2">{err}</div>;
+  if (ok) return <div className="text-[13px] text-[var(--jade,#2f7d5a)] mt-2">{ok}</div>;
+  return null;
+}
+
+export default function MePage() {
+  const { user, applyUser, logout } = useUser();
+  const utils = trpc.useUtils();
+  const { data: stats } = trpc.agent.stats.useQuery(
+    { userId: user?.id ?? 0 },
+    { enabled: !!user },
+  );
+  const { data: vocabCount } = trpc.vocab.list.useQuery(
+    { userId: user?.id ?? 0 },
+    { enabled: !!user },
+  );
+
+  const [name, setName] = useState(user?.name ?? "");
+  const [avatarChar, setAvatarChar] = useState(user?.avatarChar ?? "");
+  const [p1, setP1] = useState({ err: "", ok: "" });
+  const [oldPwd, setOldPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [p2, setP2] = useState({ err: "", ok: "" });
+  const [pwdForRec, setPwdForRec] = useState("");
+  const [recQ, setRecQ] = useState("");
+  const [recA, setRecA] = useState("");
+  const [p3, setP3] = useState({ err: "", ok: "" });
+  const [delPwd, setDelPwd] = useState("");
+  const [p4, setP4] = useState({ err: "", ok: "" });
+  const [confirmDel, setConfirmDel] = useState(false);
+
+  if (!user) return null;
+
+  const saveProfile = async () => {
+    setP1({ err: "", ok: "" });
+    try {
+      const r = await utils.client.auth.updateProfile.mutate({
+        name: name.trim() || undefined,
+        avatarChar: avatarChar.trim() || undefined,
+      });
+      applyUser({ id: r.user.id, name: r.user.name, avatarChar: r.user.avatarChar, hasRecovery: r.user.hasRecovery });
+      setP1({ err: "", ok: "已保存" });
+    } catch (e) {
+      setP1({ err: e instanceof Error ? e.message : "保存失败", ok: "" });
+    }
+  };
+
+  const changePwd = async () => {
+    setP2({ err: "", ok: "" });
+    try {
+      await utils.client.auth.changePassword.mutate({ oldPassword: oldPwd, newPassword: newPwd });
+      setOldPwd(""); setNewPwd("");
+      setP2({ err: "", ok: "密码已更新" });
+    } catch (e) {
+      setP2({ err: e instanceof Error ? e.message : "修改失败", ok: "" });
+    }
+  };
+
+  const changeRecovery = async () => {
+    setP3({ err: "", ok: "" });
+    try {
+      await utils.client.auth.changeRecovery.mutate({
+        password: pwdForRec,
+        recoveryQuestion: recQ.trim(),
+        recoveryAnswer: recA.trim(),
+      });
+      setPwdForRec(""); setRecQ(""); setRecA("");
+      setP3({ err: "", ok: "密保已更新" });
+    } catch (e) {
+      setP3({ err: e instanceof Error ? e.message : "修改失败", ok: "" });
+    }
+  };
+
+  const exportData = async () => {
+    try {
+      const data = await utils.client.auth.exportData.query();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `考研阅读-${user.name}-数据导出-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  const deleteAccount = async () => {
+    setP4({ err: "", ok: "" });
+    try {
+      await utils.client.auth.deleteAccount.mutate({ password: delPwd });
+      await logout();
+    } catch (e) {
+      setP4({ err: e instanceof Error ? e.message : "注销失败", ok: "" });
+    }
+  };
+
+  const statCards = [
+    { label: "完成练习", value: stats?.totalSessions ?? 0 },
+    { label: "累计做题", value: stats?.totalQuestions ?? 0 },
+    { label: "生词收录", value: vocabCount?.length ?? 0 },
+    { label: "待攻克错题", value: stats?.wrongOpen ?? 0 },
+  ];
+
+  return (
+    <div className="max-w-[860px] mx-auto space-y-6">
+      <div className="flex items-center gap-4">
+        <Seal size={64} seed={`me-${user.id}`} text="个人中心" center={user.avatarChar || user.name.charAt(0)} />
+        <div>
+          <BrushTitle as="h1" className="text-[30px]">个人中心</BrushTitle>
+          <p className="meta-label mt-1">ACCOUNT · {user.name}</p>
+        </div>
+      </div>
+
+      {/* 数据概览 */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {statCards.map((s) => (
+          <div key={s.label} className="ink-card p-4 text-center">
+            <div className="text-[28px] font-bold text-[var(--vermilion)]">{s.value}</div>
+            <div className="meta-label mt-1">{s.label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* 资料 */}
+      <Section title="名号与印">
+        <div className="grid md:grid-cols-2 gap-3">
+          <label className="block">
+            <span className="meta-label">昵称</span>
+            <input className="ink-input mt-1" value={name} maxLength={32} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="meta-label">头像字（一个汉字最佳）</span>
+            <input className="ink-input mt-1" value={avatarChar} maxLength={2} onChange={(e) => setAvatarChar(e.target.value)} />
+          </label>
+        </div>
+        <button onClick={saveProfile} className="mt-4 px-5 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[14px]">
+          保存资料
+        </button>
+        <Msg err={p1.err} ok={p1.ok} />
+      </Section>
+
+      {/* 密码 */}
+      <Section title="修改密码">
+        <div className="grid md:grid-cols-2 gap-3">
+          <input className="ink-input" type="password" placeholder="原密码" value={oldPwd} onChange={(e) => setOldPwd(e.target.value)} />
+          <input className="ink-input" type="password" placeholder="新密码（至少 6 位）" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} />
+        </div>
+        <button onClick={changePwd} disabled={!oldPwd || newPwd.length < 6} className="mt-4 px-5 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[14px] disabled:opacity-50">
+          更新密码
+        </button>
+        <Msg err={p2.err} ok={p2.ok} />
+      </Section>
+
+      {/* 密保 */}
+      <Section title="密保问题（找回密码的钥匙）">
+        <div className="space-y-3">
+          <input className="ink-input" type="password" placeholder="当前密码（验证身份）" value={pwdForRec} onChange={(e) => setPwdForRec(e.target.value)} />
+          <input className="ink-input" placeholder="新的密保问题" value={recQ} maxLength={128} onChange={(e) => setRecQ(e.target.value)} />
+          <input className="ink-input" placeholder="新的密保答案" value={recA} maxLength={64} onChange={(e) => setRecA(e.target.value)} />
+        </div>
+        <button onClick={changeRecovery} disabled={!pwdForRec || recQ.trim().length < 2 || !recA.trim()} className="mt-4 px-5 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[14px] disabled:opacity-50">
+          更新密保
+        </button>
+        <Msg err={p3.err} ok={p3.ok} />
+      </Section>
+
+      {/* 数据 */}
+      <Section title="我的数据">
+        <p className="text-[13px] text-[var(--ink-3)] leading-relaxed mb-3">
+          导出生词本、错题本、练习记录、个人提示词与绑定配置（JSON 格式，可自行备份）。
+        </p>
+        <button onClick={exportData} className="px-5 py-2 border border-[var(--ink)] rounded-[2px] text-[14px] hover:bg-[var(--paper-deep)]">
+          导出全部数据
+        </button>
+      </Section>
+
+      {/* 注销 */}
+      <Section title="危险区">
+        {!confirmDel ? (
+          <button onClick={() => setConfirmDel(true)} className="px-5 py-2 border border-[var(--vermilion)] text-[var(--vermilion)] rounded-[2px] text-[14px]">
+            注销账号…
+          </button>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-[13px] text-[var(--vermilion)]">注销将永久删除账号及全部练习记录、错题、生词，不可恢复。</p>
+            <input className="ink-input" type="password" placeholder="输入密码确认注销" value={delPwd} onChange={(e) => setDelPwd(e.target.value)} />
+            <div className="flex gap-3">
+              <button onClick={deleteAccount} disabled={!delPwd} className="px-5 py-2 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] text-[14px] disabled:opacity-50">
+                确认注销
+              </button>
+              <button onClick={() => { setConfirmDel(false); setDelPwd(""); }} className="px-5 py-2 border border-[var(--line)] rounded-[2px] text-[14px]">
+                取消
+              </button>
+            </div>
+            <Msg err={p4.err} ok={p4.ok} />
+          </div>
+        )}
+      </Section>
+    </div>
+  );
+}

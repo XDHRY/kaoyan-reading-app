@@ -4,64 +4,102 @@ import { trpc } from "@/providers/trpc";
 export interface SessionUser {
   id: number;
   name: string;
+  avatarChar: string;
+  hasRecovery: boolean;
 }
 
 interface UserCtx {
   user: SessionUser | null;
-  users: SessionUser[];
   ready: boolean;
-  select: (u: SessionUser) => void;
-  createAndSelect: (name: string) => Promise<SessionUser>;
-  logout: () => void;
+  login: (name: string, password: string) => Promise<void>;
+  register: (input: {
+    name: string;
+    password: string;
+    recoveryQuestion: string;
+    recoveryAnswer: string;
+    avatarChar?: string;
+  }) => Promise<void>;
+  getRecoveryQuestion: (name: string) => Promise<string>;
+  recover: (name: string, recoveryAnswer: string, newPassword: string) => Promise<void>;
+  applyUser: (u: SessionUser) => void;
+  logout: () => Promise<void>;
 }
 
 const Ctx = createContext<UserCtx | null>(null);
-const STORAGE_KEY = "ky_reading_user";
+const TOKEN_KEY = "ky_session_token";
+
+export function getSessionToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
 
 export function UserProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
-  const [users, setUsers] = useState<SessionUser[]>([]);
   const [ready, setReady] = useState(false);
   const utils = trpc.useUtils();
-  const { data } = trpc.user.list.useQuery();
 
   useEffect(() => {
-    if (!data) return;
-    const list = data.map((u) => ({ id: u.id, name: u.name }));
-    setUsers(list);
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      try {
-        const saved = JSON.parse(raw) as SessionUser;
-        const found = list.find((u) => u.id === saved.id);
-        setUser(found ?? null);
-      } catch {
-        setUser(null);
+    let alive = true;
+    (async () => {
+      if (getSessionToken()) {
+        try {
+          const me = await utils.client.auth.me.query();
+          if (alive && me) {
+            setUser({ id: me.id, name: me.name, avatarChar: me.avatarChar, hasRecovery: me.hasRecovery });
+          } else if (alive) {
+            localStorage.removeItem(TOKEN_KEY);
+          }
+        } catch {
+          if (alive) localStorage.removeItem(TOKEN_KEY);
+        }
       }
-    }
-    setReady(true);
-  }, [data]);
+      if (alive) setReady(true);
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const select = (u: SessionUser) => {
+  const adopt = (token: string, u: SessionUser) => {
+    localStorage.setItem(TOKEN_KEY, token);
     setUser(u);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
   };
 
-  const createAndSelect = async (name: string) => {
-    const created = await utils.client.user.create.mutate({ name });
-    const u = { id: created!.id, name: created!.name };
-    setUsers((prev) => (prev.some((x) => x.id === u.id) ? prev : [...prev, u]));
-    select(u);
-    return u;
+  const login = async (name: string, password: string) => {
+    const r = await utils.client.auth.login.mutate({ name, password });
+    adopt(r.token, r.user);
   };
 
-  const logout = () => {
+  const register: UserCtx["register"] = async (input) => {
+    const r = await utils.client.auth.register.mutate(input);
+    adopt(r.token, r.user);
+  };
+
+  const getRecoveryQuestion = async (name: string) => {
+    const r = await utils.client.auth.recoveryQuestionFor.query({ name });
+    return r.question;
+  };
+
+  const recover = async (name: string, recoveryAnswer: string, newPassword: string) => {
+    const r = await utils.client.auth.resetPassword.mutate({ name, recoveryAnswer, newPassword });
+    adopt(r.token, r.user);
+  };
+
+  const applyUser = (u: SessionUser) => setUser(u);
+
+  const logout = async () => {
+    try {
+      await utils.client.auth.logout.mutate();
+    } catch {
+      /* 忽略 */
+    }
+    localStorage.removeItem(TOKEN_KEY);
     setUser(null);
-    localStorage.removeItem(STORAGE_KEY);
+    utils.invalidate();
   };
 
   return (
-    <Ctx.Provider value={{ user, users, ready, select, createAndSelect, logout }}>
+    <Ctx.Provider value={{ user, ready, login, register, getRecoveryQuestion, recover, applyUser, logout }}>
       {children}
     </Ctx.Provider>
   );

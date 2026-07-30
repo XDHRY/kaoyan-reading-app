@@ -12,13 +12,65 @@ import {
   uniqueIndex,
 } from "drizzle-orm/mysql-core";
 
-/** 用户（轻量昵称制，无登录） */
+/** 用户（昵称 + 密码 + 密保找回） */
 export const users = mysqlTable("users", {
   id: serial("id").primaryKey(),
   name: varchar("name", { length: 32 }).notNull().unique(),
+  /** scrypt 哈希（hex），永不明文 */
+  passwordHash: varchar("password_hash", { length: 128 }).notNull().default(""),
+  salt: varchar("salt", { length: 64 }).notNull().default(""),
+  /** 密保提示词（用户自定义问题） */
+  recoveryQuestion: varchar("recovery_question", { length: 128 }).notNull().default(""),
+  /** 密保答案哈希 */
+  recoveryHash: varchar("recovery_hash", { length: 128 }).notNull().default(""),
+  /** 头像字（一个汉字，默认昵称首字） */
+  avatarChar: varchar("avatar_char", { length: 4 }).notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export type User = typeof users.$inferSelect;
+
+/** 会话（30 天有效） */
+export const sessions = mysqlTable("sessions", {
+  id: serial("id").primaryKey(),
+  token: varchar("token", { length: 80 }).notNull().unique(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export type Session = typeof sessions.$inferSelect;
+
+/** 方法论条款库（笔记正文结构化，驱动 Agent 的知识引擎） */
+export const methodClauses = mysqlTable("method_clauses", {
+  id: serial("id").primaryKey(),
+  /** 条款标识，如 S5-compare-01 / T-attitude-02 / L-pronoun-01 */
+  clauseId: varchar("clause_id", { length: 40 }).notNull().unique(),
+  /** 域：structure篇章 / step六步 / type八题型 / logic六逻辑 / option选项 / sentence长难句 */
+  domain: mysqlEnum("domain", ["structure", "step", "type", "logic", "option", "sentence"]).notNull(),
+  /** 关联键：题型id / 步骤id(S1-S6) / 逻辑id，便于精准装配 */
+  refKey: varchar("ref_key", { length: 32 }).notNull().default(""),
+  title: varchar("title", { length: 64 }).notNull(),
+  /** 笔记原文（含英文术语） */
+  content: text("content").notNull(),
+  sortOrder: int("sort_order").notNull().default(0),
+});
+export type MethodClause = typeof methodClauses.$inferSelect;
+
+/** 长难句拆解缓存（按篇章+句索引） */
+export const sentenceAnalyses = mysqlTable(
+  "sentence_analyses",
+  {
+    id: serial("id").primaryKey(),
+    passageId: bigint("passage_id", { mode: "number", unsigned: true }).notNull(),
+    paraNo: int("para_no").notNull(),
+    sentIdx: int("sent_idx").notNull(),
+    sentence: text("sentence").notNull(),
+    payload: json("payload").$type<Record<string, unknown>>().notNull(),
+    modelUsed: varchar("model_used", { length: 128 }).notNull().default(""),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_sent").on(t.passageId, t.paraNo, t.sentIdx)],
+);
+export type SentenceAnalysis = typeof sentenceAnalyses.$inferSelect;
 
 /** 真题阅读篇章（2010-2026 英语一 text1-4） */
 export const passages = mysqlTable("passages", {
@@ -100,12 +152,13 @@ export interface ChannelConfig {
   extraParams?: Record<string, unknown>;
 }
 
-/** Agent/全局 → 渠道+模型 绑定 */
+/** Agent/全局 → 渠道+模型 绑定（userId 为空 = 全站绑定，否则为用户个人覆盖） */
 export const bindings = mysqlTable("bindings", {
   id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }),
   /** default_chat / default_image / agent_structure / agent_question /
-   *  agent_locator / agent_solver / agent_reviewer / agent_generator */
-  role: varchar("role", { length: 40 }).notNull().unique(),
+   *  agent_locator / agent_solver / agent_reviewer / agent_generator / vocab_lookup */
+  role: varchar("role", { length: 40 }).notNull(),
   channelId: bigint("channel_id", { mode: "number", unsigned: true }).notNull(),
   model: varchar("model", { length: 64 }).notNull(),
   /** 思考强度覆盖值，空=跟随渠道默认 */
@@ -113,9 +166,10 @@ export const bindings = mysqlTable("bindings", {
 });
 export type Binding = typeof bindings.$inferSelect;
 
-/** 提示词资产 */
+/** 提示词资产（userId 为空 = 系统预设，否则为用户个人版本） */
 export const prompts = mysqlTable("prompts", {
   id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }),
   agentRole: varchar("agent_role", { length: 40 }).notNull(),
   name: varchar("name", { length: 64 }).notNull(),
   content: text("content").notNull(),

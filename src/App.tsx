@@ -14,6 +14,7 @@ import GuidePage from "@/pages/GuidePage";
 import WrongBookPage from "@/pages/WrongBookPage";
 import VocabPage from "@/pages/VocabPage";
 import StatsPage from "@/pages/StatsPage";
+import MePage from "@/pages/MePage";
 import NotFound from "@/pages/NotFound";
 
 export default function App() {
@@ -34,6 +35,7 @@ export default function App() {
             <Route path="/prompts" element={<PromptsPage />} />
             <Route path="/generate" element={<GeneratePage />} />
             <Route path="/guide" element={<GuidePage />} />
+            <Route path="/me" element={<MePage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Layout>

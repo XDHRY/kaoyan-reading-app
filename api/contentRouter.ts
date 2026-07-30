@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { eq, and, asc, desc } from "drizzle-orm";
+import { eq, and, asc, desc, isNull } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { knowledgeCards, passages, questions, prompts } from "@db/schema";
@@ -70,30 +70,40 @@ export const promptRouter = createRouter({
         agentRole: z.string(),
         name: z.string().min(1),
         content: z.string().min(1),
+        personal: z.boolean().default(false),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const existing = await db.query.prompts.findFirst({
-        where: and(eq(prompts.agentRole, input.agentRole), eq(prompts.isActive, true)),
-      });
+      const userId = input.personal ? (ctx.user?.id ?? null) : null;
+      if (input.personal && !userId) throw new Error("请先登录再保存个人提示词");
+      const scope = userId
+        ? and(eq(prompts.agentRole, input.agentRole), eq(prompts.userId, userId), eq(prompts.isActive, true))
+        : and(eq(prompts.agentRole, input.agentRole), isNull(prompts.userId), eq(prompts.isActive, true));
+      const existing = await db.query.prompts.findFirst({ where: scope });
       if (existing) {
         await db.update(prompts).set({ isActive: false }).where(eq(prompts.id, existing.id));
       }
       const version = (existing?.version ?? 0) + 1;
       const [{ id }] = await db
         .insert(prompts)
-        .values({ ...input, version, isActive: true })
+        .values({ agentRole: input.agentRole, name: input.name, content: input.content, userId, version, isActive: true })
         .$returningId();
       return db.query.prompts.findFirst({ where: eq(prompts.id, id) });
     }),
 });
 
-/** 内部：取某 Agent 的当前生效提示词 */
-export async function getActivePrompt(agentRole: string): Promise<string | null> {
+/** 内部：取某 Agent 的当前生效提示词（个人覆盖优先于全站预设） */
+export async function getActivePrompt(agentRole: string, userId?: number): Promise<string | null> {
   const db = getDb();
+  if (userId) {
+    const mine = await db.query.prompts.findFirst({
+      where: and(eq(prompts.agentRole, agentRole), eq(prompts.userId, userId), eq(prompts.isActive, true)),
+    });
+    if (mine) return mine.content;
+  }
   const p = await db.query.prompts.findFirst({
-    where: and(eq(prompts.agentRole, agentRole), eq(prompts.isActive, true)),
+    where: and(eq(prompts.agentRole, agentRole), isNull(prompts.userId), eq(prompts.isActive, true)),
   });
   return p?.content ?? null;
 }

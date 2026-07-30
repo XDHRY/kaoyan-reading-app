@@ -7,6 +7,48 @@ import { ClickableText } from "@/components/ClickableText";
 import { buildAnalysisMarkdown, downloadMarkdown } from "@/lib/exportMarkdown";
 import { useUser } from "@/hooks/useUser";
 import { SOP_STEPS } from "@contracts/types";
+import { splitSentences } from "@/lib/sentences";
+
+/** 方法条款（来自笔记知识库） */
+interface ClauseRow {
+  clauseId: string;
+  domain: string;
+  refKey: string;
+  title: string;
+  content: string;
+}
+
+interface MethodRef {
+  clauseId: string;
+  title: string;
+  applied: string;
+}
+
+/** 条款 → SOP 页锚点 */
+function sopAnchor(c?: ClauseRow): string {
+  if (!c) return "/sop";
+  if (c.domain === "step" && /^S[1-6]$/.test(c.refKey)) return `/sop#${c.refKey}`;
+  if (c.domain === "type") return `/sop#T-${c.refKey}`;
+  if (c.domain === "logic") return "/sop#L-logic";
+  if (c.domain === "option") return "/sop#O-options";
+  return "/sop";
+}
+
+interface SentPop {
+  paraNo: number;
+  sentIdx: number;
+  sentence: string;
+  loading: boolean;
+  data?: {
+    segments?: { text: string; role: string; zh: string }[];
+    skeleton?: string;
+    skeletonZh?: string;
+    fullZh?: string;
+    grammar?: { point: string; explain: string }[];
+    steps?: string[];
+  };
+  error?: string;
+}
 
 type Stage = "idle" | "answering" | "structure" | "question" | "locate" | "solve" | "done" | "error";
 
@@ -34,6 +76,7 @@ type SolveItem = {
   evidence?: string;
   evidenceZh?: string;
   reasoning?: string;
+  methodRefs?: MethodRef[];
   options?: { label: string; verdict: string; flawType?: string; analysis: string }[];
 };
 
@@ -83,6 +126,9 @@ export default function PracticePage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyModel, setHistoryModel] = useState("");
   const [pop, setPop] = useState<VocabPop | null>(null);
+  const [sentMode, setSentMode] = useState(false);
+  const [sentPop, setSentPop] = useState<SentPop | null>(null);
+  const [structImg, setStructImg] = useState<{ loading: boolean; image?: string | null; reason?: string }>({ loading: false });
   const startTimeRef = useRef<number>(Date.now());
   const articleRef = useRef<HTMLDivElement>(null);
 
@@ -92,6 +138,33 @@ export default function PracticePage() {
   const solve = trpc.agent.solve.useMutation();
   const saveResult = trpc.agent.saveResult.useMutation();
   const lookup = trpc.vocab.lookup.useMutation();
+  const parseSentence = trpc.method.parseSentence.useMutation();
+  const structureImage = trpc.method.structureImage.useMutation();
+  const { data: clauseRows } = trpc.method.clauses.useQuery(undefined, { staleTime: Infinity });
+  const clauseMap = useMemo(
+    () => new Map(((clauseRows ?? []) as ClauseRow[]).map((c) => [c.clauseId, c])),
+    [clauseRows],
+  );
+
+  const onSentenceClick = async (paraNo: number, sentIdx: number, sentence: string) => {
+    setSentPop({ paraNo, sentIdx, sentence, loading: true });
+    try {
+      const r = await parseSentence.mutateAsync({ passageId, paraNo, sentIdx, sentence });
+      setSentPop({ paraNo, sentIdx, sentence, loading: false, data: r.analysis as SentPop["data"] });
+    } catch (e) {
+      setSentPop({ paraNo, sentIdx, sentence, loading: false, error: e instanceof Error ? e.message : "拆解失败" });
+    }
+  };
+
+  const drawStructure = async () => {
+    setStructImg({ loading: true });
+    try {
+      const r = await structureImage.mutateAsync({ passageId });
+      setStructImg({ loading: false, image: r.image, reason: r.reason });
+    } catch (e) {
+      setStructImg({ loading: false, image: null, reason: e instanceof Error ? e.message : "绘图失败" });
+    }
+  };
 
   // 生词本（用于文内高亮已收词）
   const { data: vocabRows, refetch: refetchVocab } = trpc.vocab.list.useQuery(
@@ -352,12 +425,34 @@ export default function PracticePage() {
           {/* 文章 */}
           <div className="relative h-fit" ref={articleRef}>
           <PaperCard className="p-6 md:p-8 h-fit">
-            <div className="meta-label mb-5">PASSAGE · 全文（已标段 · 点单词可查词入册）</div>
+            <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
+              <div className="meta-label">PASSAGE · 全文（已标段{sentMode ? " · 点句子拆解" : " · 点单词查词"}）</div>
+              <button
+                onClick={() => { setSentMode(!sentMode); setPop(null); }}
+                className={`text-[12.5px] px-2.5 py-1 border rounded-[2px] ${sentMode ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)] text-[var(--ink-3)] hover:border-[var(--ink-2)]"}`}
+              >
+                {sentMode ? "✓ 长难句模式" : "长难句模式"}
+              </button>
+            </div>
             <div className="reading-en" onClick={() => pop && setPop(null)}>
               {passage.paragraphs.map((p, i) => (
                 <p key={i}>
                   <span className="para-no">[{i + 1}]</span>
-                  <ClickableText text={p} inBook={inBook} onWord={onWordClick} />
+                  {sentMode ? (
+                    <>
+                      {splitSentences(p).map((s, si) => (
+                        <span
+                          key={si}
+                          className="cursor-pointer rounded-[2px] hover:bg-[var(--vermilion)]/10 hover:text-[var(--vermilion)] transition-colors"
+                          onClick={(e) => { e.stopPropagation(); onSentenceClick(i + 1, si, s); }}
+                        >
+                          {s}{" "}
+                        </span>
+                      ))}
+                    </>
+                  ) : (
+                    <ClickableText text={p} inBook={inBook} onWord={onWordClick} />
+                  )}
                 </p>
               ))}
             </div>
@@ -377,6 +472,68 @@ export default function PracticePage() {
                     <p className="text-[12px] text-[var(--bamboo)] mt-2">✓ 已自动收入生词本</p>
                   </>
                 )}
+              </div>
+            )}
+            {/* 长难句拆解面板 */}
+            {sentPop && (
+              <div className="ink-modal-mask" onClick={(e) => e.target === e.currentTarget && setSentPop(null)}>
+                <div className="ink-modal p-6 max-w-[720px]">
+                  <div className="flex items-start justify-between gap-4 mb-4">
+                    <div>
+                      <div className="meta-label mb-1">长难句三步拆解 · 第{sentPop.paraNo}段第{sentPop.sentIdx + 1}句</div>
+                      <p className="text-[14.5px] italic leading-relaxed" style={{ fontFamily: "var(--font-en)" }}>{sentPop.sentence}</p>
+                    </div>
+                    <button onClick={() => setSentPop(null)} className="text-[22px] leading-none px-1 shrink-0">×</button>
+                  </div>
+                  {sentPop.loading && <p className="text-[14px] text-[var(--ink-3)]">教练拆句中……（标点断开 → 复合句断开 → 主干/修饰断开）</p>}
+                  {sentPop.error && <p className="text-[14px] text-[var(--vermilion)]">{sentPop.error}</p>}
+                  {sentPop.data && (
+                    <div className="space-y-4 text-[14.5px]">
+                      {sentPop.data.steps && (
+                        <div>
+                          <div className="meta-label mb-1.5">三步拆解过程</div>
+                          <ol className="space-y-1 list-decimal list-inside text-[var(--ink-2)]">
+                            {sentPop.data.steps.map((s, i) => <li key={i}>{s}</li>)}
+                          </ol>
+                        </div>
+                      )}
+                      {sentPop.data.segments && (
+                        <div>
+                          <div className="meta-label mb-1.5">片段切分</div>
+                          <div className="space-y-1.5">
+                            {sentPop.data.segments.map((seg, i) => (
+                              <div key={i} className="flex gap-2 items-baseline border-l-2 border-[var(--line)] pl-2">
+                                <span className={`shrink-0 text-[11px] px-1.5 py-0.5 rounded-[2px] ${seg.role === "主干" ? "bg-[var(--vermilion)] text-[var(--paper)]" : "bg-[var(--paper-deep)] text-[var(--ink-3)]"}`}>{seg.role}</span>
+                                <span>
+                                  <span style={{ fontFamily: "var(--font-en)" }}>{seg.text}</span>
+                                  <span className="text-[var(--ink-3)] text-[13px] block">{seg.zh}</span>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {sentPop.data.skeleton && (
+                        <div className="bg-[var(--paper-deep)]/60 rounded-[2px] p-3">
+                          <div className="meta-label mb-1">句子主干</div>
+                          <p style={{ fontFamily: "var(--font-en)" }}><b>{sentPop.data.skeleton}</b></p>
+                          <p className="text-[var(--vermilion)] font-bold mt-1">{sentPop.data.skeletonZh}</p>
+                        </div>
+                      )}
+                      {sentPop.data.fullZh && (
+                        <p><b>全句通译：</b>{sentPop.data.fullZh}</p>
+                      )}
+                      {sentPop.data.grammar && sentPop.data.grammar.length > 0 && (
+                        <div>
+                          <div className="meta-label mb-1.5">语法点</div>
+                          {sentPop.data.grammar.map((g, i) => (
+                            <p key={i} className="text-[13.5px] text-[var(--ink-2)]"><b>{g.point}</b>：{g.explain}</p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
             {stage === "done" && structure && (
@@ -403,6 +560,24 @@ export default function PracticePage() {
                           )}
                         </div>
                       ))}
+                    </div>
+                    {/* 篇章结构图（AI 绘图，缓存） */}
+                    <div className="mt-5 pt-4 border-t border-[var(--line)]">
+                      {!structImg.image && !structImg.loading && (
+                        <button onClick={drawStructure} className="text-[14px] px-4 py-2 border border-[var(--ink)] rounded-[2px] hover:bg-[var(--paper-deep)]">
+                          画一张篇章结构图（AI 绘图）
+                        </button>
+                      )}
+                      {structImg.loading && <p className="text-[13.5px] text-[var(--ink-3)]">画师研墨中……（约 30 秒）</p>}
+                      {structImg.image && (
+                        <div>
+                          <div className="meta-label mb-2">篇章结构图 · 水墨示意</div>
+                          <img src={structImg.image} alt="篇章结构图" className="w-full max-w-[520px] border border-[var(--line)] rounded-[2px]" />
+                        </div>
+                      )}
+                      {structImg.reason && !structImg.image && !structImg.loading && (
+                        <p className="text-[12.5px] text-[var(--ink-3)] mt-2">结构图暂不可用：{structImg.reason}</p>
+                      )}
                     </div>
                   </div>
                 )}
@@ -517,6 +692,31 @@ export default function PracticePage() {
                           </div>
                         )}
                         {solvedItem.reasoning && <p className="mt-2 text-[var(--ink-2)] leading-relaxed">{solvedItem.reasoning}</p>}
+                        {solvedItem.methodRefs && solvedItem.methodRefs.length > 0 && (
+                          <div className="mt-3 pt-3 border-t border-dashed border-[var(--line)]">
+                            <div className="meta-label mb-2">方法应用 · 来自你的笔记</div>
+                            <div className="space-y-2">
+                              {solvedItem.methodRefs.map((m, mi) => {
+                                const clause = clauseMap.get(m.clauseId);
+                                return (
+                                  <details key={mi} className="group border-l-2 border-[var(--bamboo)] pl-3">
+                                    <summary className="cursor-pointer text-[13.5px] list-none">
+                                      <b className="text-[var(--bamboo)]">{m.title || clause?.title || m.clauseId}</b>
+                                      <span className="text-[var(--ink-2)]"> — {m.applied}</span>
+                                      <span className="text-[11px] text-[var(--ink-3)] ml-2 group-open:hidden">展开笔记原文 ▾</span>
+                                    </summary>
+                                    {clause && (
+                                      <div className="mt-1.5 text-[12.5px] text-[var(--ink-3)] leading-relaxed bg-[var(--paper-deep)]/50 rounded-[2px] p-2">
+                                        《考研传统阅读》笔记 · {clause.title}：{clause.content}
+                                        <Link to={sopAnchor(clause)} className="block mt-1 text-[var(--vermilion)] font-bold">→ 到 SOP 图谱复习此法</Link>
+                                      </div>
+                                    )}
+                                  </details>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

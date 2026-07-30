@@ -56,7 +56,7 @@ export const vocabRouter = createRouter({
         passageId: z.number().optional(),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = getDb();
       const word = input.word.trim().toLowerCase();
       const cached = await db.query.vocabItems.findFirst({
@@ -64,7 +64,7 @@ export const vocabRouter = createRouter({
       });
       if (cached) return { item: cached, cached: true };
 
-      const resolved = await resolveBinding("vocab_lookup", "chat");
+      const resolved = await resolveBinding("vocab_lookup", "chat", ctx.user?.id);
       if (!resolved) throw new Error("没有可用的对话渠道，请先在「模型」里配置");
       const prompt = `你是考研英语词典。给出单词 "${word}" 的考研语境释义。
 ${input.context ? `出处原句：${input.context.slice(0, 500)}` : ""}

@@ -5,7 +5,7 @@ export function BrushTitle({
   children,
   vermilion = false,
   className = "",
-  as: Tag = "h2",
+  as: Tag = "span",
 }: {
   children: ReactNode;
   vermilion?: boolean;
@@ -72,14 +72,17 @@ export function PaperCard({
   frame = false,
   className = "",
   onClick,
+  id,
 }: {
   children: ReactNode;
   frame?: boolean;
   className?: string;
   onClick?: () => void;
+  id?: string;
 }) {
   return (
     <div
+      id={id}
       onClick={onClick}
       className={`${frame ? "book-frame" : "border border-[var(--line)]"} bg-[var(--paper)] rounded-[2px] ${onClick ? "cursor-pointer hover:border-[var(--ink-2)] transition-colors" : ""} ${className}`}
     >
