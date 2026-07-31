@@ -5,7 +5,7 @@
 import "dotenv/config";
 import { getDb } from "../api/queries/connection";
 import { knowledgeCards, channels, bindings } from "./schema";
-import { eq } from "drizzle-orm";
+import { eq, and, isNull, inArray } from "drizzle-orm";
 
 type Card = {
   nodeId: string;
@@ -314,21 +314,40 @@ export async function seedKnowledgeAndChannels() {
     console.log("预置渠道已创建");
   }
 
-  // 默认绑定（幂等）
+  // 默认绑定（真幂等：每角色全局仅一条，已存在则更新为当前推荐模型）
+  // 模型一律用基础档（gpt-5.6-luna/sol/terra/gpt-5.5）：MMKG 的推理档位变体
+  // （-low/-medium/-high/-xhigh）上游长期 503，不可用，绝不绑定。
   const defaultBindings = [
     { role: "default_chat", channelId: chatChannelId, model: "gpt-5.5" },
-    { role: "default_image", channelId: imageChannelId, model: "gpt-image-1.5" },
-    { role: "agent_structure", channelId: chatChannelId, model: "gpt-5.6-sol-medium" },
-    { role: "agent_question", channelId: chatChannelId, model: "gpt-5.6-luna-low" },
-    { role: "agent_locator", channelId: chatChannelId, model: "gpt-5.6-sol-medium" },
-    { role: "agent_solver", channelId: chatChannelId, model: "gpt-5.6-terra-high" },
-    { role: "agent_reviewer", channelId: chatChannelId, model: "gpt-5.6-terra-xhigh" },
-    { role: "agent_generator", channelId: chatChannelId, model: "gpt-5.6-sol-high" },
+    { role: "default_image", channelId: imageChannelId, model: "gpt-image-2" },
+    { role: "agent_structure", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "agent_question", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "agent_locator", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "agent_solver", channelId: chatChannelId, model: "gpt-5.6-terra" },
+    { role: "agent_reviewer", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "agent_generator", channelId: chatChannelId, model: "gpt-5.6-sol" },
   ];
   for (const b of defaultBindings) {
-    await db.insert(bindings).values(b).onDuplicateKeyUpdate({ set: { channelId: b.channelId, model: b.model } });
+    // 该角色全部全局绑定行：旧版本 onDuplicateKeyUpdate 无唯一键，部署一次重复 50 行，
+    // 这里顺手自愈——保留一行并更新为推荐模型，其余重复行删除。
+    const rows = await db
+      .select({ id: bindings.id })
+      .from(bindings)
+      .where(and(eq(bindings.role, b.role), isNull(bindings.userId)))
+      .orderBy(bindings.id);
+    if (rows.length > 0) {
+      const keep = rows[0].id;
+      await db.update(bindings).set({ channelId: b.channelId, model: b.model }).where(eq(bindings.id, keep));
+      const dupes = rows.slice(1).map((r) => r.id);
+      if (dupes.length > 0) {
+        await db.delete(bindings).where(inArray(bindings.id, dupes));
+        console.log(`绑定自愈：${b.role} 清理重复行 ${dupes.length} 条`);
+      }
+    } else {
+      await db.insert(bindings).values(b);
+    }
   }
-  console.log(`默认绑定：${defaultBindings.length} 条已设置`);
+  console.log(`默认绑定：${defaultBindings.length} 条已设置（幂等）`);
 
   console.log("种子数据完成 ✅");
 }
