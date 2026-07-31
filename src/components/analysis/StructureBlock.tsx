@@ -17,7 +17,10 @@ export function StructureBlock({ kind, refId, structure }: Props) {
   const [img, setImg] = useState<{ loading: boolean; image?: string | null; reason?: string }>({ loading: false });
   const structureImage = trpc.method.structureImage.useMutation();
 
-  const paras = (structure.paragraphs as { no: number; role: string; topic: string; keySentence?: string }[] | undefined) ?? [];
+  const paras = (structure.paragraphs as
+    | { no: number; role: string; topic: string; keySentence?: string; keySentenceZh?: string; logic?: string }[]
+    | undefined) ?? [];
+  const readingTips = structure.readingTips ? String(structure.readingTips) : undefined;
 
   const draw = async () => {
     setImg({ loading: true });
@@ -35,17 +38,30 @@ export function StructureBlock({ kind, refId, structure }: Props) {
         {open ? "收起" : "查看"}全文行文结构分析 {open ? "▲" : "▼"}
       </button>
       {open && (
-        <div className="mt-4 space-y-3 text-[15px]">
-          <p><b>篇章模式：</b>{String(structure.pattern ?? "")}</p>
-          <p><b>全文主旨：</b>{String(structure.gist ?? "")}</p>
-          <p><b>逻辑推进：</b>{String(structure.logicFlow ?? "")}</p>
-          <div className="space-y-2 mt-3">
+        <div className="mt-4 space-y-4 text-[15px]">
+          <div className="rounded-[2px] border border-[var(--line)] bg-[var(--paper-deep)]/40 p-4 space-y-2">
+            <p><b>篇章模式：</b>{String(structure.pattern ?? "")}</p>
+            <p><b>全文主旨：</b>{String(structure.gist ?? "")}</p>
+            <div>
+              <div className="meta-label mb-1">论证推进路线</div>
+              <p className="text-[14.5px] leading-[1.9] text-[var(--ink)]">{String(structure.logicFlow ?? "")}</p>
+            </div>
+            {readingTips && (
+              <p className="text-[13.5px] font-bold text-[var(--bamboo)] border-t border-dashed border-[var(--line)] pt-2">
+                考场读法：{readingTips}
+              </p>
+            )}
+          </div>
+          <div className="space-y-3">
             {paras.map((p) => (
-              <div key={p.no} className="border-l-2 border-[var(--vermilion)] pl-3">
-                <b>第{p.no}段</b> · {p.role} — {p.topic}
+              <div key={p.no} className="border-l-2 border-[var(--vermilion)] pl-3 space-y-1">
+                <p><b>第{p.no}段</b> · {p.role}</p>
+                <p className="text-[14px] text-[var(--ink-2)]">{p.topic}</p>
+                {p.logic && <p className="text-[13px] text-[var(--bamboo)]">↳ 段间衔接：{p.logic}</p>}
                 {p.keySentence && (
-                  <div className="text-[13px] text-[var(--ink-3)] italic" style={{ fontFamily: "var(--font-en)" }}>
-                    {p.keySentence}
+                  <div className="border-l border-[var(--line)] pl-2 mt-1">
+                    <p className="text-[13px] italic leading-relaxed" style={{ fontFamily: "var(--font-en)" }}>{p.keySentence}</p>
+                    {p.keySentenceZh && <p className="text-[12.5px] text-[var(--ink-3)] mt-0.5">{p.keySentenceZh}</p>}
                   </div>
                 )}
               </div>

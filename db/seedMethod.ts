@@ -159,7 +159,7 @@ export const CLAUSES: Clause[] = [
     content: "长难句拆分第三步：主干和修饰断开（短语层面）——从介词/形容词/非谓语（doing/done/to do）开始，到名词结束的部分是修饰，剩下的是主干。先译主干，再回填修饰。" },
 ];
 
-async function main() {
+export async function seedMethodClauses() {
   const db = getDb();
   let inserted = 0;
   let updated = 0;
@@ -176,12 +176,13 @@ async function main() {
     }
   }
   console.log(`方法条款：新增 ${inserted}，更新 ${updated}，共 ${CLAUSES.length} 条 ✅`);
-  process.exit(0);
 }
 
 if (process.argv[1]?.endsWith("seedMethod.ts")) {
-  main().catch((e) => {
-    console.error(e);
-    process.exit(1);
-  });
+  seedMethodClauses()
+    .then(() => process.exit(0))
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    });
 }

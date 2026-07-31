@@ -18,17 +18,22 @@ export type QAItem = {
   qNo: number;
   qType?: string;
   qTypeZh?: string;
+  marker?: string;
   stemZh?: string;
   locators?: string[];
   reasoning?: string;
+  scopeGuide?: string;
+  pitfall?: string;
 };
 
 export type LocateItem = {
   qNo: number;
-  paraNo?: number;
+  paraNo?: number | string;
   sentence?: string;
   sentenceZh?: string;
   scope?: string;
+  rewriteForm?: string;
+  howFound?: string;
 };
 
 export type SolveItem = {
@@ -38,9 +43,11 @@ export type SolveItem = {
   answerZh?: string;
   evidence?: string;
   evidenceZh?: string;
+  evidenceMap?: string;
   reasoning?: string;
+  takeaway?: string;
   methodRefs?: MethodRef[];
-  options?: { label: string; verdict: string; flawType?: string; analysis: string }[];
+  options?: { label: string; verdict: string; flawType?: string; analysis: string; trap?: string }[];
 };
 
 export type CrosscheckItem = {

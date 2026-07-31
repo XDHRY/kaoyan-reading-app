@@ -29,9 +29,16 @@ type CorpusItem = {
   }[];
 };
 
-async function main() {
+export async function seedCorpus() {
   const db = getDb();
-  const file = path.join(__dirname, "final_corpus.json");
+  // 兼容源码运行（db/ 目录）与打包后的生产镜像（cwd 为项目根）
+  const candidates = [
+    path.join(__dirname, "final_corpus.json"),
+    path.resolve(process.cwd(), "db", "final_corpus.json"),
+    path.resolve(process.cwd(), "final_corpus.json"),
+  ];
+  const file = candidates.find((f) => fs.existsSync(f));
+  if (!file) throw new Error(`找不到 final_corpus.json（尝试过：${candidates.join(", ")}）`);
   const corpus = JSON.parse(fs.readFileSync(file, "utf-8")) as CorpusItem[];
   let inserted = 0;
   let skipped = 0;
@@ -67,10 +74,13 @@ async function main() {
     inserted++;
   }
   console.log(`真题入库完成：新增 ${inserted} 篇，跳过已存在 ${skipped} 篇`);
-  process.exit(0);
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (process.argv[1]?.endsWith("seedCorpus.ts")) {
+  seedCorpus()
+    .then(() => process.exit(0))
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    });
+}

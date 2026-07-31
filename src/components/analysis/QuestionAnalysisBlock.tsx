@@ -18,6 +18,40 @@ interface Props {
   clauseMap: Map<string, ClauseRow>;
 }
 
+/** 阶段标签：墨色小印 */
+function StageSeal({ no, zh, en }: { no: string; zh: string; en: string }) {
+  return (
+    <div className="flex items-baseline gap-2 mb-2">
+      <span className="inline-flex items-center justify-center w-5 h-5 text-[11px] font-bold text-[var(--paper)] bg-[var(--ink)] rounded-[2px] print-shadow">{no}</span>
+      <span className="font-bold text-[14px] tracking-wide">{zh}</span>
+      <span className="meta-label">{en}</span>
+    </div>
+  );
+}
+
+/** 原文引文块：朱丝栏 */
+function QuoteBlock({ en, zh }: { en?: string; zh?: string }) {
+  if (!en) return null;
+  return (
+    <div className="border-l-2 border-[var(--vermilion)] pl-3 py-0.5 my-1.5">
+      <p className="text-[13.5px] italic leading-relaxed" style={{ fontFamily: "var(--font-en)" }}>{en}</p>
+      {zh && <p className="text-[13px] text-[var(--ink-3)] mt-0.5 leading-relaxed">{zh}</p>}
+    </div>
+  );
+}
+
+/** 教练提示条 */
+function CoachNote({ label, text, tone = "ink" }: { label: string; text?: string; tone?: "ink" | "bamboo" | "vermilion" }) {
+  if (!text) return null;
+  const color = tone === "bamboo" ? "text-[var(--bamboo)]" : tone === "vermilion" ? "text-[var(--vermilion)]" : "text-[var(--ink-2)]";
+  return (
+    <p className="text-[13px] leading-relaxed">
+      <b className={`${color} mr-1`}>{label}</b>
+      <span className="text-[var(--ink-2)]">{text}</span>
+    </p>
+  );
+}
+
 /** 单题完整解析（真题/生成题通用）：审题 3Q → 定位 → 解题 → 方法应用卡 → 交叉验证旗标 */
 export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem, crosscheck, clauseMap }: Props) {
   const qa = qAnalysis.find((x) => x.qNo === qNo);
@@ -25,50 +59,95 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
   const flag = crosscheck && !crosscheck.skipped ? crosscheck.items.find((x) => x.qNo === qNo) : undefined;
 
   return (
-    <div className="mt-4 pt-4 border-t border-[var(--line)] space-y-3 text-[14.5px]">
+    <div className="mt-4 pt-4 border-t border-[var(--line)] space-y-5 text-[14.5px]">
+      {/* 阶段一：审题 3Q */}
       {qa && (
-        <div>
-          <div className="meta-label mb-1">审题 3Q</div>
-          <div className="space-y-1">
-            <p>题型：<b>{qa.qTypeZh ?? QTYPE_ZH[qa.qType ?? ""] ?? qa.qType}</b>（{qa.reasoning}）</p>
-            <p>题干翻译：{qa.stemZh}</p>
-            <p>定位词：<b>{(qa.locators ?? []).join(" / ")}</b></p>
-          </div>
-        </div>
-      )}
-      {lc && (
-        <div>
-          <div className="meta-label mb-1">定位</div>
-          <div className="space-y-1">
-            <p>第 <b>{lc.paraNo}</b> 段 · {lc.scope}</p>
-            {lc.sentence && (
-              <p className="text-[13.5px] text-[var(--ink-2)] italic border-l-2 border-[var(--vermilion)] pl-2" style={{ fontFamily: "var(--font-en)" }}>
-                {lc.sentence}
-              </p>
+        <section>
+          <StageSeal no="壹" zh="审题 3Q" en="READ THE STEM" />
+          <div className="rounded-[2px] border border-[var(--line)] bg-[var(--paper-deep)]/40 p-3 space-y-1.5">
+            <p>
+              题型：<b className="text-[var(--vermilion)]">{qa.qTypeZh ?? QTYPE_ZH[qa.qType ?? ""] ?? qa.qType}</b>
+              {qa.marker && <span className="text-[13px] text-[var(--ink-3)]">（标志词：<i style={{ fontFamily: "var(--font-en)" }}>{qa.marker}</i>）</span>}
+            </p>
+            <p>题干翻译：<span className="text-[var(--ink-2)]">{qa.stemZh}</span></p>
+            {qa.locators && qa.locators.length > 0 && (
+              <p>定位词：<b>{qa.locators.join(" / ")}</b></p>
             )}
-            {lc.sentenceZh && <p className="text-[13.5px] text-[var(--ink-3)]">{lc.sentenceZh}</p>}
+            {qa.reasoning && <CoachNote label="判定思路" text={qa.reasoning} />}
+            {qa.scopeGuide && <CoachNote label="解题范围" text={qa.scopeGuide} tone="bamboo" />}
+            {qa.pitfall && <CoachNote label="避坑提醒" text={qa.pitfall} tone="vermilion" />}
           </div>
-        </div>
+        </section>
       )}
-      <div>
-        <div className="meta-label mb-1">解题</div>
-        <p>
-          答案 <b className="text-[var(--vermilion)] text-[16px]">{solvedItem.answer}</b>
-          {solvedItem.answerFeature && <>（{solvedItem.answerFeature}）</>}
-          {solvedItem.answerZh && <span className="text-[var(--ink-2)]"> {solvedItem.answerZh}</span>}
-        </p>
-        {solvedItem.options && (
-          <div className="mt-2 space-y-1.5">
-            {solvedItem.options.map((o) => (
-              <p key={o.label} className="text-[13.5px]">
-                <b className={o.verdict === "对" ? "text-[var(--bamboo)]" : "text-[var(--ink-3)]"}>[{o.label}]</b>{" "}
-                {o.analysis}
-                {o.flawType && <span className="text-[var(--vermilion)]">（{o.flawType}）</span>}
-              </p>
-            ))}
+
+      {/* 阶段二：定位 */}
+      {lc && (
+        <section>
+          <StageSeal no="贰" zh="定位原文" en="LOCATE" />
+          <div className="rounded-[2px] border border-[var(--line)] bg-[var(--paper-deep)]/40 p-3 space-y-1.5">
+            <p>第 <b>{lc.paraNo}</b> 段{lc.scope && <span className="text-[var(--ink-2)]"> · {lc.scope}</span>}</p>
+            <QuoteBlock en={lc.sentence} zh={lc.sentenceZh} />
+            {lc.rewriteForm && <CoachNote label="改写对照" text={lc.rewriteForm} tone="bamboo" />}
+            {lc.howFound && <CoachNote label="定位思路" text={lc.howFound} />}
           </div>
-        )}
-        {solvedItem.reasoning && <p className="mt-2 text-[var(--ink-2)] leading-relaxed">{solvedItem.reasoning}</p>}
+        </section>
+      )}
+
+      {/* 阶段三：解题 */}
+      <section>
+        <StageSeal no="叁" zh="解题定夺" en="SOLVE" />
+        <div className="rounded-[2px] border border-[var(--line)] bg-[var(--paper-deep)]/40 p-3 space-y-3">
+          <p className="text-[15px]">
+            答案 <b className="text-[var(--vermilion)] text-[20px] mx-1">{solvedItem.answer}</b>
+            {solvedItem.answerFeature && <span className="text-[13px] text-[var(--bamboo)] font-bold">〔{solvedItem.answerFeature}〕</span>}
+            {solvedItem.answerZh && <span className="text-[var(--ink-2)]"> {solvedItem.answerZh}</span>}
+          </p>
+
+          {/* 证据映射 */}
+          {(solvedItem.evidence || solvedItem.evidenceMap) && (
+            <div>
+              <div className="meta-label mb-1">原文证据</div>
+              <QuoteBlock en={solvedItem.evidence} zh={solvedItem.evidenceZh} />
+              {solvedItem.evidenceMap && <CoachNote label="证据对应" text={solvedItem.evidenceMap} tone="bamboo" />}
+            </div>
+          )}
+
+          {/* 逐项断案 */}
+          {solvedItem.options && (
+            <div>
+              <div className="meta-label mb-1.5">逐项断案</div>
+              <div className="space-y-2">
+                {solvedItem.options.map((o) => (
+                  <div key={o.label} className={`rounded-[2px] border-l-2 pl-2.5 py-1 ${o.verdict === "对" ? "border-[var(--bamboo)] bg-[var(--bamboo)]/5" : "border-[var(--line)]"}`}>
+                    <p className="text-[13.5px] leading-relaxed">
+                      <b className={o.verdict === "对" ? "text-[var(--bamboo)]" : "text-[var(--ink-3)]"}>[{o.label}]{o.verdict === "对" ? " ✓" : " ✗"}</b>
+                      {o.flawType && <span className="text-[var(--vermilion)] font-bold">〔{o.flawType}〕</span>}{" "}
+                      <span className="text-[var(--ink-2)]">{o.analysis}</span>
+                    </p>
+                    {o.trap && <p className="text-[12.5px] text-[var(--ink-3)] mt-0.5">⌦ 陷阱手法：{o.trap}</p>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 完整思路 */}
+          {solvedItem.reasoning && (
+            <div>
+              <div className="meta-label mb-1">完整思路</div>
+              <p className="text-[14px] text-[var(--ink)] leading-[1.9] bg-[var(--paper)] rounded-[2px] border border-[var(--line)] p-3">
+                {solvedItem.reasoning}
+              </p>
+            </div>
+          )}
+
+          {/* 解题口诀 */}
+          {solvedItem.takeaway && (
+            <p className="text-[13.5px] font-bold text-[var(--vermilion)] border-t border-dashed border-[var(--line)] pt-2">
+              口诀带走：{solvedItem.takeaway}
+            </p>
+          )}
+        </div>
 
         {/* 交叉验证：第二模型陪审团旗标 */}
         {flag && (
@@ -80,7 +159,7 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
             }`}
           >
             {flag.agree ? (
-              <span>⚑ 交叉验证：第二模型独立解题同为 <b>{flag.crossAnswer}</b>，结论互证。</span>
+              <span>⚑ 交叉验证：第二模型独立解题同为 <b>{flag.crossAnswer}</b>{flag.why && <> — {flag.why}</>}，结论互证。</span>
             ) : (
               <span>
                 ⚑ <b className="text-[var(--vermilion)]">交叉验证分歧</b>：第二模型独立解题选 <b className="text-[var(--vermilion)]">{flag.crossAnswer}</b>
@@ -94,6 +173,7 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
           <p className="mt-3 text-[12px] text-[var(--ink-3)]">⚑ 交叉验证本次跳过（{crosscheck.reason}）</p>
         )}
 
+        {/* 方法应用卡 */}
         {solvedItem.methodRefs && solvedItem.methodRefs.length > 0 && (
           <div className="mt-3 pt-3 border-t border-dashed border-[var(--line)]">
             <div className="meta-label mb-2">方法应用 · 来自你的笔记</div>
@@ -119,7 +199,7 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
             </div>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

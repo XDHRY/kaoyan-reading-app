@@ -256,7 +256,7 @@ const CARDS: Card[] = [
   },
 ];
 
-async function main() {
+export async function seedKnowledgeAndChannels() {
   const db = getDb();
 
   // 知识库：幂等 upsert
@@ -331,10 +331,13 @@ async function main() {
   console.log(`默认绑定：${defaultBindings.length} 条已设置`);
 
   console.log("种子数据完成 ✅");
-  process.exit(0);
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (process.argv[1]?.endsWith("seed.ts")) {
+  seedKnowledgeAndChannels()
+    .then(() => process.exit(0))
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    });
+}

@@ -13,5 +13,8 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
+# 首次启动自举所需：建表迁移 SQL + 真题语料
+COPY db/migrations ./db/migrations
+COPY db/final_corpus.json ./db/final_corpus.json
 EXPOSE 3000
 CMD ["node", "dist/boot.js"]
