@@ -4,6 +4,7 @@ import { Seal } from "@/components/ink/Seal";
 import { ModelManager } from "@/components/ModelManager";
 import { useUser } from "@/hooks/useUser";
 import { useFontSize } from "@/hooks/useFontSize";
+import { AnalysisPrefProvider } from "@/components/analysis/CollapsibleAnalysis";
 
 const NAV = [
   { to: "/", label: "仪表盘", end: true },
@@ -12,6 +13,7 @@ const NAV = [
   { to: "/wrong", label: "错题本" },
   { to: "/vocab", label: "生词本" },
   { to: "/stats", label: "统计" },
+  { to: "/history", label: "档案" },
   { to: "/generate", label: "AI 出题" },
   { to: "/guide", label: "指南" },
   { to: "/settings", label: "设置" },
@@ -134,7 +136,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className="max-w-[1400px] mx-auto px-4 md:px-8 py-8">{children}</main>
+      <main className="max-w-[1400px] mx-auto px-4 md:px-8 py-8">
+        <AnalysisPrefProvider>{children}</AnalysisPrefProvider>
+      </main>
 
       <footer className="hairline-b border-t border-[var(--line)] mt-16">
         <div className="max-w-[1400px] mx-auto px-4 md:px-8 py-8 flex flex-wrap items-center justify-between gap-4">

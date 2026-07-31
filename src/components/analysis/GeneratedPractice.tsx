@@ -7,6 +7,7 @@ import { PipelinePanel } from "@/components/pipeline/PipelinePanel";
 import { ArticleReader } from "./ArticleReader";
 import { StructureBlock } from "./StructureBlock";
 import { QuestionAnalysisBlock } from "./QuestionAnalysisBlock";
+import { CollapsibleAnalysis } from "./CollapsibleAnalysis";
 import {
   QTYPE_ZH,
   resultFromPayload,
@@ -65,6 +66,13 @@ export function GeneratedPractice({ setId, payload }: Props) {
     savedJobRef.current = job.id;
     const r = resultFromPayload(job.payload);
     setResult(r);
+    const jobAnswers = (job.answers ?? {}) as Record<string, string>;
+    const hasFreshAnswers = Object.keys(answers).length > 0;
+    if (!hasFreshAnswers && Object.keys(jobAnswers).length > 0) {
+      setAnswers(jobAnswers);
+      return; // 恢复视图：作答与判分已在当初落库
+    }
+    if (!hasFreshAnswers) return;
     saveResult
       .mutateAsync({
         kind: "generated",
@@ -170,14 +178,16 @@ export function GeneratedPractice({ setId, payload }: Props) {
                 </div>
               )}
               {done && solvedItem && result && (
-                <QuestionAnalysisBlock
-                  qNo={q.qNo}
-                  qAnalysis={result.qAnalysis}
-                  locateResult={result.locateResult}
-                  solvedItem={solvedItem}
-                  crosscheck={result.crosscheck}
-                  clauseMap={clauseMap}
-                />
+                <CollapsibleAnalysis label={`第 ${q.qNo} 题 · AI 教练解析`}>
+                  <QuestionAnalysisBlock
+                    qNo={q.qNo}
+                    qAnalysis={result.qAnalysis}
+                    locateResult={result.locateResult}
+                    solvedItem={solvedItem}
+                    crosscheck={result.crosscheck}
+                    clauseMap={clauseMap}
+                  />
+                </CollapsibleAnalysis>
               )}
               {done && !solvedItem && q.design && (
                 <div className="mt-3 text-[13.5px] text-[var(--ink-2)] bg-[var(--paper-deep)]/50 p-3 rounded-[2px]">

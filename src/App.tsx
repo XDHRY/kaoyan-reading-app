@@ -15,6 +15,7 @@ import WrongBookPage from "@/pages/WrongBookPage";
 import VocabPage from "@/pages/VocabPage";
 import StatsPage from "@/pages/StatsPage";
 import MePage from "@/pages/MePage";
+import HistoryPage from "@/pages/HistoryPage";
 import AdminPage from "@/pages/AdminPage";
 import NotFound from "@/pages/NotFound";
 
@@ -32,6 +33,7 @@ export default function App() {
             <Route path="/wrong" element={<WrongBookPage />} />
             <Route path="/vocab" element={<VocabPage />} />
             <Route path="/stats" element={<StatsPage />} />
+            <Route path="/history" element={<HistoryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/prompts" element={<PromptsPage />} />
             <Route path="/generate" element={<GeneratePage />} />

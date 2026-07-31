@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { and, eq, asc, desc } from "drizzle-orm";
+import { and, eq, asc, desc, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs } from "@db/schema";
+import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs, siteSettings } from "@db/schema";
 import { callChat, resolveBinding } from "./channelRouter";
 import { getActivePrompt } from "./contentRouter";
 import { buildMethodContext } from "./lib/methodKnowledge";
@@ -150,6 +150,88 @@ export const agentRouter = createRouter({
       throw new TRPCError({ code: "FORBIDDEN", message: "无权查看该任务" });
     }
     return job;
+  }),
+
+  /** 查找本人在某内容上的最新任务（页面刷新/切换后恢复解析进度用） */
+  activeJob: privateQuery
+    .input(z.object({ kind: z.enum(["exam", "generated"]).default("exam"), refId: z.number() }))
+    .query(async ({ ctx, input }) => {
+      const db = getDb();
+      const job = await db.query.pipelineJobs.findFirst({
+        where: and(
+          eq(pipelineJobs.userId, ctx.user.id),
+          eq(pipelineJobs.kind, input.kind),
+          eq(pipelineJobs.refId, input.refId),
+        ),
+        orderBy: desc(pipelineJobs.id),
+      });
+      if (!job) return null;
+      return { id: job.id, status: job.status };
+    }),
+
+  /** 个人偏好：解析面板默认折叠/展开等（存 site_settings，键带用户前缀） */
+  getPref: privateQuery.input(z.object({ key: z.string().max(64) })).query(async ({ ctx, input }) => {
+    const db = getDb();
+    const row = await db.query.siteSettings.findFirst({ where: eq(siteSettings.k, `u${ctx.user.id}:${input.key}`) });
+    return { value: row?.v ?? null };
+  }),
+  setPref: privateQuery
+    .input(z.object({ key: z.string().max(64), value: z.string().max(255) }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      await db
+        .insert(siteSettings)
+        .values({ k: `u${ctx.user.id}:${input.key}`, v: input.value })
+        .onDuplicateKeyUpdate({ set: { v: input.value } });
+      return { ok: true };
+    }),
+
+  /** 学习档案：本人全部练习记录（附带内容标题与解析任务号） */
+  history: privateQuery.query(async ({ ctx }) => {
+    const db = getDb();
+    const records = await db
+      .select()
+      .from(practiceRecords)
+      .where(eq(practiceRecords.userId, ctx.user.id))
+      .orderBy(desc(practiceRecords.createdAt));
+    const examIds = [...new Set(records.filter((r) => r.source === "exam").map((r) => r.passageId))];
+    const genIds = [...new Set(records.filter((r) => r.source === "generated").map((r) => r.passageId))];
+    const examRows = examIds.length
+      ? await db.select().from(passages).where(inArray(passages.id, examIds))
+      : [];
+    const genRows = genIds.length
+      ? await db.select().from(generatedSets).where(inArray(generatedSets.id, genIds))
+      : [];
+    const examMap = new Map(examRows.map((p) => [p.id, `${p.year} 年 Text${p.textNo}`]));
+    const genMap = new Map(genRows.map((g) => [g.id, `AI 生成 · ${g.topic}`]));
+    // 每篇内容最近一次已完成的解析任务（供回看完整解析）
+    const jobs = await db
+      .select()
+      .from(pipelineJobs)
+      .where(and(eq(pipelineJobs.userId, ctx.user.id), eq(pipelineJobs.status, "done")))
+      .orderBy(desc(pipelineJobs.id));
+    const latestJob = new Map<string, number>();
+    for (const j of jobs) {
+      const key = `${j.kind}:${j.refId}`;
+      if (!latestJob.has(key)) latestJob.set(key, j.id);
+    }
+    return records.map((r) => {
+      const total = r.verdicts ? Object.keys(r.verdicts).length : 0;
+      const correct = r.verdicts ? Object.values(r.verdicts).filter(Boolean).length : 0;
+      return {
+        id: r.id,
+        source: r.source,
+        refId: r.passageId,
+        title: r.source === "exam" ? (examMap.get(r.passageId) ?? `真题 #${r.passageId}`) : (genMap.get(r.passageId) ?? `生成题 #${r.passageId}`),
+        answers: r.answers,
+        verdicts: r.verdicts,
+        total,
+        correct,
+        durationSec: r.durationSec,
+        createdAt: r.createdAt,
+        jobId: latestJob.get(`${r.source}:${r.passageId}`) ?? null,
+      };
+    });
   }),
 
   /** 从断点重试（已完成的阶段自动跳过） */

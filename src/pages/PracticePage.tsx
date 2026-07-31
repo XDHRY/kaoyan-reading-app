@@ -11,6 +11,7 @@ import { PipelinePanel } from "@/components/pipeline/PipelinePanel";
 import { ArticleReader } from "@/components/analysis/ArticleReader";
 import { StructureBlock } from "@/components/analysis/StructureBlock";
 import { QuestionAnalysisBlock } from "@/components/analysis/QuestionAnalysisBlock";
+import { CollapsibleAnalysis } from "@/components/analysis/CollapsibleAnalysis";
 import {
   QTYPE_ZH,
   resultFromPayload,
@@ -55,11 +56,19 @@ export default function PracticePage() {
   );
 
   // 任务完成 → 提取产物 + 落做题记录（分析产物已由服务端归档，skipAnalysis）
+  // 恢复的 done 任务（切页/刷新后找回）直接展示产物；仅恢复任务未带作答时不重复落记录
   useEffect(() => {
     if (job?.status !== "done" || savedJobRef.current === job.id) return;
     savedJobRef.current = job.id;
     const r = resultFromPayload(job.payload);
     setResult(r);
+    const jobAnswers = (job.answers ?? {}) as Record<string, string>;
+    const hasFreshAnswers = Object.keys(answers).length > 0;
+    if (!hasFreshAnswers && Object.keys(jobAnswers).length > 0) {
+      setAnswers(jobAnswers);
+      return; // 恢复视图：作答与判分已在当初落库
+    }
+    if (!hasFreshAnswers) return;
     const solvedItems = r.solved.map((x) => ({ qNo: x.qNo, answer: x.answer }));
     saveResult
       .mutateAsync({
@@ -309,16 +318,18 @@ export default function PracticePage() {
                     </div>
                   )}
 
-                  {/* 解析 */}
+                  {/* 解析（可折叠：默认行为取决于设置页的折叠偏好） */}
                   {done && solvedItem && result && (
-                    <QuestionAnalysisBlock
-                      qNo={q.qNo}
-                      qAnalysis={result.qAnalysis}
-                      locateResult={result.locateResult}
-                      solvedItem={solvedItem}
-                      crosscheck={result.crosscheck}
-                      clauseMap={clauseMap}
-                    />
+                    <CollapsibleAnalysis label={`第 ${q.qNo} 题 · AI 教练解析`}>
+                      <QuestionAnalysisBlock
+                        qNo={q.qNo}
+                        qAnalysis={result.qAnalysis}
+                        locateResult={result.locateResult}
+                        solvedItem={solvedItem}
+                        crosscheck={result.crosscheck}
+                        clauseMap={clauseMap}
+                      />
+                    </CollapsibleAnalysis>
                   )}
                 </PaperCard>
               );

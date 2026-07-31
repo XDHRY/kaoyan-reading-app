@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/providers/trpc";
+import { useUser } from "@/hooks/useUser";
 
 export interface JobStageRec {
   stage: string;
@@ -18,17 +19,37 @@ export interface PipelineJobView {
   stage: string;
   stages: JobStageRec[];
   payload: Record<string, unknown>;
+  answers?: Record<string, string> | null;
   errorMsg: string;
 }
 
 /**
  * 任务式解析流水线：startPipeline 立即返回任务号，后台执行，前端每 2.5s 轮询。
- * 预览环境网关超时不再影响解析；失败可断点重试（已完成的阶段自动跳过）。
+ * 关键能力：挂载时自动找回本人在该内容上最近一次任务（进行中/已完成/失败皆可），
+ * 切页、刷新、换路由都不会再丢失解析进度与结果。
  */
 export function usePipelineJob(kind: "exam" | "generated", refId: number) {
+  const { user } = useUser();
   const [jobId, setJobId] = useState<number | null>(null);
+  const adoptRef = useRef(false);
   const startMut = trpc.agent.startPipeline.useMutation();
   const retryMut = trpc.agent.retryPipeline.useMutation();
+
+  // 挂载/切换内容时：找回该内容最新任务
+  const activeQ = trpc.agent.activeJob.useQuery(
+    { kind, refId },
+    { enabled: !!user, staleTime: 0 },
+  );
+  useEffect(() => {
+    adoptRef.current = false;
+    setJobId(null);
+  }, [kind, refId]);
+  useEffect(() => {
+    if (adoptRef.current || !activeQ.data) return;
+    adoptRef.current = true;
+    setJobId(activeQ.data.id);
+  }, [activeQ.data]);
+
   const statusQ = trpc.agent.pipelineStatus.useQuery(
     { id: jobId ?? 0 },
     {

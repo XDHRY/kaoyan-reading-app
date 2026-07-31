@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useUser } from "@/hooks/useUser";
 import { BrushTitle } from "@/components/ink/decor";
@@ -17,6 +18,39 @@ function Msg({ err, ok }: { err: string; ok: string }) {
   if (err) return <div className="text-[13px] text-[var(--vermilion)] mt-2">{err}</div>;
   if (ok) return <div className="text-[13px] text-[var(--jade,#2f7d5a)] mt-2">{ok}</div>;
   return null;
+}
+
+/** 解析折叠偏好开关：auto=默认折叠 / manual=默认展开，立即保存 */
+function CollapsePrefSwitch() {
+  const utils = trpc.useUtils();
+  const { user } = useUser();
+  const { data } = trpc.agent.getPref.useQuery({ key: "analysis_collapse" }, { enabled: !!user });
+  const setPref = trpc.agent.setPref.useMutation({
+    onSuccess: () => {
+      utils.agent.getPref.invalidate({ key: "analysis_collapse" });
+    },
+  });
+  const cur = data?.value === "auto" ? "auto" : "manual";
+  return (
+    <div className="flex gap-2">
+      {([
+        ["manual", "默认展开（一次看全）"],
+        ["auto", "默认折叠（点题再看）"],
+      ] as const).map(([v, l]) => (
+        <button
+          key={v}
+          disabled={setPref.isPending}
+          onClick={() => setPref.mutate({ key: "analysis_collapse", value: v })}
+          className={`px-4 py-2 text-[14px] border rounded-[2px] disabled:opacity-50 ${
+            cur === v ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)]"
+          }`}
+        >
+          {l}
+        </button>
+      ))}
+      {setPref.isSuccess && <span className="text-[12.5px] text-[var(--bamboo)] self-center">已保存</span>}
+    </div>
+  );
 }
 
 export default function MePage() {
@@ -179,6 +213,24 @@ export default function MePage() {
           更新密保
         </button>
         <Msg err={p3.err} ok={p3.ok} />
+      </Section>
+
+      {/* 解析面板折叠偏好 */}
+      <Section title="解析面板折叠">
+        <p className="text-[13px] text-[var(--ink-3)] leading-relaxed mb-3">
+          控制练习页里每题「AI 教练解析」框的默认状态（任何时候都可以点击展开/收起）。
+        </p>
+        <CollapsePrefSwitch />
+      </Section>
+
+      {/* 学习档案入口 */}
+      <Section title="学习档案">
+        <p className="text-[13px] text-[var(--ink-3)] leading-relaxed mb-3">
+          你的每一次交卷记录、对错明细与完整 AI 解析都收在档案馆里，可随时载入回味。
+        </p>
+        <Link to="/history" className="inline-block px-5 py-2 border border-[var(--ink)] rounded-[2px] text-[14px] hover:bg-[var(--paper-deep)]">
+          打开学习档案 →
+        </Link>
       </Section>
 
       {/* 数据 */}
