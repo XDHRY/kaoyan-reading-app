@@ -7,22 +7,32 @@ import path from "path";
 type App = Hono<{ Bindings: HttpBindings }>;
 
 export function serveStaticFiles(app: App) {
-  // 打包后 boot.js 位于 dist/，静态产物位于 dist/public；用绝对路径定位，
-  // 避免生产环境 cwd 不同导致 SPA 回退 404（部署后子路由刷不开/白屏的常见根因）。
+  // 打包后 boot.js 位于 dist/，静态产物位于 dist/public。
+  // 必须用绝对路径（基于本文件位置）：生产环境 cwd 不固定时，相对路径会解析到别处导致白屏。
   const distPath = path.resolve(import.meta.dirname, "../dist/public");
+  const indexPath = path.join(distPath, "index.html");
 
-  app.use("/assets/*", serveStatic({ root: "./dist/public" }));
-  app.use("*", serveStatic({ root: "./dist/public" }));
+  // 启动自检：产物缺失立即点名，绝不让"根 200 子路由 404"这种哑故障溜上线
+  if (!fs.existsSync(indexPath)) {
+    console.error(`[static] FATAL: ${indexPath} 不存在，前端产物未随镜像发布`);
+  } else {
+    console.log(`[static] 前端产物就绪：${distPath}`);
+  }
 
-  // SPA 回退：任何非 API 的 GET 且接受 HTML 的请求都回 index.html（含子路由刷新）
-  app.notFound((c) => {
+  // 1) 静态资源：存在的文件直接返回（含 /assets 指纹文件）
+  app.use("/*", serveStatic({ root: distPath }));
+
+  // 2) SPA 回退：非 API、接受 HTML 的 GET 一律回 index.html（子路由刷新/直链的关键）
+  //    不依赖 notFound——serveStatic 未命中时会以 404 短路，必须在这里显式接管。
+  app.use("/*", async (c, next) => {
+    if (c.req.path.startsWith("/api/")) return next();
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();
     const accept = c.req.header("accept") ?? "";
-    const isApi = c.req.path.startsWith("/api/");
-    if (isApi || !accept.includes("text/html")) {
-      return c.json({ error: "Not Found" }, 404);
+    if (!accept.includes("text/html") && !accept.includes("*/*")) return next();
+    try {
+      return c.html(fs.readFileSync(indexPath, "utf-8"));
+    } catch {
+      return c.text("前端产物缺失", 500);
     }
-    const indexPath = path.resolve(distPath, "index.html");
-    const content = fs.readFileSync(indexPath, "utf-8");
-    return c.html(content);
   });
 }
