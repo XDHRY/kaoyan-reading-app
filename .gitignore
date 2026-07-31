@@ -30,7 +30,8 @@ dist-ssr
 *.db
 *.sqlite
 *.sqlite3
-db/migrations/*.sql
+# 注意：db/migrations（含 .sql 与 meta/）与 db/final_corpus.json 必须入库，
+# 生产自举（空库建表 + 真题语料入库）依赖它们，切勿加入忽略。
 # TypeScript cache
 *.tsbuildinfo
 # Build outputs

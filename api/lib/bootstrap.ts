@@ -58,12 +58,24 @@ async function ensureAdmin() {
   console.log("[bootstrap] 管理员 admin 已创建（初始密码来自 ADMIN_PASSWORD 或内置默认，请尽快修改）");
 }
 
+/** 单步容错：任何一步失败只告警不崩站（登录/注册等核心功能必须始终可用） */
+async function step(name: string, fn: () => Promise<void>, fatal = false) {
+  try {
+    await fn();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error(`[bootstrap] ${name} 失败：${msg}`);
+    if (fatal) throw e;
+    console.warn(`[bootstrap] ${name} 已跳过，站点继续启动（可稍后通过管理员自检补齐）`);
+  }
+}
+
 export async function bootstrap() {
   console.log("[bootstrap] 开始自举……");
-  await ensureSchema();
-  await ensureAdmin();
-  await seedKnowledgeAndChannels();
-  await seedMethodClauses();
-  await seedCorpus();
+  await step("建表迁移", ensureSchema, true);   // 表都没有就必须失败重来
+  await step("管理员账号", ensureAdmin, true); // 没管理员等于白部署
+  await step("知识库与渠道", seedKnowledgeAndChannels);
+  await step("方法条款", seedMethodClauses);
+  await step("真题语料", seedCorpus);          // 语料缺失只影响真题库，绝不拖垮整站
   console.log("[bootstrap] 自举完成 ✅");
 }
