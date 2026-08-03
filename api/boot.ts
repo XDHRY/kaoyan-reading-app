@@ -37,13 +37,19 @@ export default app;
 if (env.isProduction) {
   const { serve } = await import("@hono/node-server");
   const { serveStaticFiles } = await import("./lib/vite");
-  const { bootstrap } = await import("./lib/bootstrap");
   serveStaticFiles(app);
 
-  await bootstrap();
-
   const port = parseInt(process.env.PORT || "3000");
+  // 先起监听：平台健康检查立即通过，页面秒开；DB 自举在后台异步收敛，
+  // 收敛失败只影响登录后的数据接口（返回 5xx 可重试），不再阻断整站首屏。
   serve({ fetch: app.fetch, port }, () => {
     console.log(`Server running on http://localhost:${port}/`);
+  });
+
+  const { bootstrap } = await import("./lib/bootstrap");
+  void bootstrap().catch((e) => {
+    // 不退出进程：预览环境 DB 网络可能短暂不可达，保留静态服务能力，
+    // 待下一次重启/部署再收敛（迁移全部幂等，重放安全）
+    console.error("[bootstrap] 自举失败（静态站点仍可用）：", e instanceof Error ? e.message : e);
   });
 }

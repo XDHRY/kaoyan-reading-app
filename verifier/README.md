@@ -11,3 +11,8 @@
   6. ≥3 角色扮演（萌新/老手/管理员）
 - 与前一版差异：首版。
 - 运行记录：verifier/runs/（每次执行追加带时间戳的记录）
+
+## v2 — 2026-08-03
+- 位置：verifier/v2/CRITERIA.md
+- 新增度量：首屏秒开(≤4s)/listen先于bootstrap/API悬挂上限15s/端口独占
+- 触发：用户反馈预览"卡卡的进不去"；根因=bootstrap阻塞listen+vite抢占端口
