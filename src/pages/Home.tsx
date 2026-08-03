@@ -33,10 +33,7 @@ function StatCell({
 
 export default function Home() {
   const { user } = useUser();
-  const { data: stats } = trpc.agent.stats.useQuery(
-    user ? { userId: user.id } : undefined,
-    { enabled: !!user },
-  );
+  const { data: stats } = trpc.agent.stats.useQuery(undefined, { enabled: !!user });
   const { data: passages } = trpc.passage.list.useQuery();
   const { data: siteInfo } = trpc.auth.siteInfo.useQuery(undefined, { staleTime: 60_000 });
 
@@ -52,9 +49,10 @@ export default function Home() {
           <p className="text-[14.5px] leading-relaxed">{siteInfo.announcement}</p>
         </PaperCard>
       )}
-      {/* 题字区：竖排 + 印章落款 */}
-      <div className="relative flex items-start justify-between mb-10">
-        <InkReveal>
+      {/* 题字区：水墨山水衬底 + 竖排 + 印章落款 */}
+      <div className="relative flex items-start justify-between mb-10 overflow-hidden rounded-[2px]">
+        <img src="/art/ink-hero.jpg" alt="" aria-hidden className="ink-hero-art" loading="eager" />
+        <InkReveal className="relative z-10 py-4 md:py-8 pl-1 md:pl-4">
           <div className="meta-label mb-3">KAOYAN ENGLISH I · 2010—2026</div>
           <h1 className="text-[40px] md:text-[52px] font-black leading-tight tracking-wide">
             <BrushTitle vermilion>纸上功夫</BrushTitle>
@@ -63,7 +61,7 @@ export default function Home() {
             </span>
           </h1>
         </InkReveal>
-        <InkReveal delay={200} className="hidden md:block">
+        <InkReveal delay={200} className="hidden md:block relative z-10 py-8 pr-2">
           <Seal size={110} seed="home-hero" text="考研阅读·纸上功夫" center="阅" animate />
         </InkReveal>
       </div>

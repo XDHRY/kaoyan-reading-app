@@ -56,14 +56,8 @@ function CollapsePrefSwitch() {
 export default function MePage() {
   const { user, applyUser, logout } = useUser();
   const utils = trpc.useUtils();
-  const { data: stats } = trpc.agent.stats.useQuery(
-    { userId: user?.id ?? 0 },
-    { enabled: !!user },
-  );
-  const { data: vocabCount } = trpc.vocab.list.useQuery(
-    { userId: user?.id ?? 0 },
-    { enabled: !!user },
-  );
+  const { data: stats } = trpc.agent.stats.useQuery(undefined, { enabled: !!user });
+  const { data: vocabCount } = trpc.vocab.list.useQuery(undefined, { enabled: !!user });
 
   const [name, setName] = useState(user?.name ?? "");
   const [avatarChar, setAvatarChar] = useState(user?.avatarChar ?? "");

@@ -7,6 +7,8 @@ import { buildAnalysisMarkdown, downloadMarkdown } from "@/lib/exportMarkdown";
 import { useUser } from "@/hooks/useUser";
 import { SOP_STEPS } from "@contracts/types";
 import { usePipelineJob } from "@/hooks/usePipelineJob";
+import { safeStorage } from "@/lib/safeStorage";
+import { playSound } from "@/hooks/useSound";
 import { PipelinePanel } from "@/components/pipeline/PipelinePanel";
 import { ArticleReader } from "@/components/analysis/ArticleReader";
 import { StructureBlock } from "@/components/analysis/StructureBlock";
@@ -43,8 +45,13 @@ export default function PracticePage() {
   const [historyModel, setHistoryModel] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [note, setNote] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const pendingSaveRef = useRef<(() => Promise<void>) | null>(null);
+  const [panelCollapsed, setPanelCollapsed] = useState<boolean>(() => safeStorage.get("ky_panel_collapsed") === "1");
+  const [draftHint, setDraftHint] = useState("");
   const startTimeRef = useRef<number>(Date.now());
   const savedJobRef = useRef<number | null>(null);
+  const draftKey = `ky_draft_exam_${passageId}`;
 
   const { job, start, retry, reset, starting, retrying, now } = usePipelineJob("exam", passageId);
 
@@ -70,27 +77,60 @@ export default function PracticePage() {
     }
     if (!hasFreshAnswers) return;
     const solvedItems = r.solved.map((x) => ({ qNo: x.qNo, answer: x.answer }));
-    saveResult
-      .mutateAsync({
+    const doSave = async () => {
+      await saveResult.mutateAsync({
         kind: "exam",
         passageId,
         payload: job.payload,
         modelUsed: r.modelsUsed.join(" | "),
-        userId: user?.id,
         answers,
         verdicts: r.verdicts,
         solvedItems,
         durationSec: Math.round((Date.now() - startTimeRef.current) / 1000),
         skipAnalysis: true,
-      })
+      });
+    };
+    pendingSaveRef.current = doSave;
+    void doSave()
       .then(() => {
+        pendingSaveRef.current = null;
+        setSaveError("");
+        safeStorage.remove(draftKey); // 交卷成功，草稿清除
+        playSound("seal"); // 落章：交卷存档完成
         utils.agent.stats.invalidate();
         utils.wrong.list.invalidate();
+        utils.agent.history.invalidate();
         utils.agent.analysisList.invalidate();
       })
-      .catch(() => void 0);
+      .catch((e: unknown) => {
+        // 错误不静默：明示失败原因 + 一键重试，绝不悄悄丢记录
+        setSaveError(e instanceof Error ? e.message : "保存失败");
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.status, job?.id]);
+
+  // 自动草稿：每 15 秒把当前选择落 localStorage；刷新/误关后可恢复
+  useEffect(() => {
+    const d = safeStorage.getJSON<{ answers: Record<string, string>; ts: number }>(draftKey);
+    if (d?.answers && Object.keys(d.answers).length > 0) {
+      setAnswers((cur) => (Object.keys(cur).length > 0 ? cur : d.answers));
+      const mins = Math.max(1, Math.round((Date.now() - d.ts) / 60000));
+      setDraftHint(`已恢复 ${mins} 分钟前的答题进度（${Object.keys(d.answers).length} 题）`);
+      setTimeout(() => setDraftHint(""), 6000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+  const doneForDraft = result !== null;
+  useEffect(() => {
+    if (doneForDraft) return;
+    const t = setInterval(() => {
+      setAnswers((cur) => {
+        if (Object.keys(cur).length > 0) safeStorage.setJSON(draftKey, { answers: cur, ts: Date.now() });
+        return cur;
+      });
+    }, 15_000);
+    return () => clearInterval(t);
+  }, [draftKey, doneForDraft]);
 
   // 解析历史
   const { data: historyRows } = trpc.agent.analysisList.useQuery(
@@ -128,6 +168,8 @@ export default function PracticePage() {
   function again() {
     setResult(null);
     setAnswers({});
+    setSaveError("");
+    safeStorage.remove(draftKey);
     setHistoryModel("");
     savedJobRef.current = null;
     startTimeRef.current = Date.now();
@@ -288,8 +330,10 @@ export default function PracticePage() {
                     {q.options.map((opt, oi) => {
                       const label = "ABCD"[oi];
                       const chosen = answers[qid] === label;
-                      const isCorrect = done && solvedItem?.answer === label;
-                      const isWrongPick = done && chosen && solvedItem && solvedItem.answer !== label;
+                      // 判分事实源：官方答案优先，AI 答案仅作降级参考
+                      const officialAnswer = q.answer ?? solvedItem?.answer;
+                      const isCorrect = done && officialAnswer === label;
+                      const isWrongPick = done && chosen && officialAnswer !== undefined && officialAnswer !== label;
                       return (
                         <button
                           key={label}
@@ -314,7 +358,10 @@ export default function PracticePage() {
                   </div>
                   {done && verdict !== undefined && (
                     <div className={`mt-3 text-[14px] font-bold ${verdict ? "text-[var(--bamboo)]" : "text-[var(--vermilion)]"}`}>
-                      {verdict ? "✓ 答对了" : `✗ 答错了，正确答案 ${solvedItem?.answer ?? "?"}`}
+                      {verdict ? "✓ 答对了" : `✗ 答错了，正确答案 ${q.answer ?? solvedItem?.answer ?? "?"}`}
+                      {!verdict && q.answer && solvedItem && solvedItem.answer !== q.answer && (
+                        <span className="ml-2 text-[12px] font-normal text-[var(--ink-3)]">（AI 参考 ${solvedItem.answer}，以官方答案为准）</span>
+                      )}
                     </div>
                   )}
 
@@ -328,6 +375,10 @@ export default function PracticePage() {
                         solvedItem={solvedItem}
                         crosscheck={result.crosscheck}
                         clauseMap={clauseMap}
+                        officialAnswer={q.answer ?? undefined}
+                        myAnswer={answers[qid]}
+                        kind="exam"
+                        refId={passageId}
                       />
                     </CollapsibleAnalysis>
                   )}
@@ -335,9 +386,58 @@ export default function PracticePage() {
               );
             })}
 
-            {/* 交卷 / 流水线面板 */}
-            <PaperCard frame className="p-6 text-center sticky bottom-4">
+            {/* 交卷 / 流水线面板（可折叠：展开=完整面板，折叠=细条不遮挡解析） */}
+            <PaperCard frame className={`text-center sticky safe-bottom-bar bottom-4 ${panelCollapsed ? "px-4 py-2" : "p-6"}`}>
+              <button
+                onClick={() => {
+                  const next = !panelCollapsed;
+                  setPanelCollapsed(next);
+                  safeStorage.set("ky_panel_collapsed", next ? "1" : "0");
+                }}
+                aria-expanded={!panelCollapsed}
+                className="absolute top-1.5 right-2.5 text-[12px] text-[var(--ink-3)] hover:text-[var(--ink)] px-2 py-0.5"
+                title={panelCollapsed ? "展开面板" : "折叠面板（不再遮挡解析）"}
+              >
+                {panelCollapsed ? "▲ 展开" : "▼ 折叠"}
+              </button>
+              {draftHint && <p className="text-[13px] text-[var(--bamboo)] mb-2">{draftHint}</p>}
+              {saveError && (
+                <div className="mb-3 px-3 py-2 border border-[var(--vermilion)] bg-[var(--vermilion)]/10 text-[13px] text-[var(--vermilion)] rounded-[2px] flex items-center justify-center gap-3 flex-wrap">
+                  <span>交卷记录保存失败：{saveError.slice(0, 80)}（答案解析没丢，点重试补存）</span>
+                  <button
+                    onClick={() => {
+                      const fn = pendingSaveRef.current;
+                      if (!fn) return;
+                      setSaveError("");
+                      void fn().then(() => {
+                        pendingSaveRef.current = null;
+                        utils.agent.stats.invalidate();
+                        utils.wrong.list.invalidate();
+                        utils.agent.history.invalidate();
+                      }).catch((e: unknown) => setSaveError(e instanceof Error ? e.message : "保存失败"));
+                    }}
+                    className="px-3 py-1 bg-[var(--vermilion)] text-white rounded-[2px] text-[12px] font-bold"
+                  >
+                    重试保存
+                  </button>
+                </div>
+              )}
               {note && <p className="text-[13px] text-[var(--bamboo)] mb-2">{note}</p>}
+              {panelCollapsed ? (
+                <div className="flex items-center justify-center gap-3 text-[13.5px]">
+                  {done ? (
+                    <span>
+                      本次得分 <b className="text-[var(--vermilion)]">{Object.values(verdicts).filter(Boolean).length} / {questions.length}</b>
+                      <span className="text-[var(--ink-3)] ml-2">面板已折叠，点右上角展开</span>
+                    </span>
+                  ) : running ? (
+                    <span className="text-[var(--ink-2)]">解析进行中……（面板已折叠）</span>
+                  ) : (
+                    <span className="text-[var(--ink-3)]">答题面板已折叠</span>
+                  )}
+                </div>
+              ) : (
+              <>
               <PipelinePanel
                 job={job}
                 now={now}
@@ -404,6 +504,8 @@ export default function PracticePage() {
               )}
               {answered && !allAnswered && !running && !done && (
                 <p className="text-[12px] text-[var(--ink-3)] mt-1">已答 {Object.keys(answers).length} / {questions.length} 题</p>
+              )}
+              </>
               )}
             </PaperCard>
           </div>

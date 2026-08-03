@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { createRouter, publicQuery } from "./middleware";
+import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { methodClauses, sentenceAnalyses, analyses } from "@db/schema";
 import { callChat, callImage, resolveBinding } from "./channelRouter";
@@ -31,7 +31,7 @@ export const methodRouter = createRouter({
   }),
 
   /** 长难句三步拆解：缓存优先，否则 AI 拆解后落库；真题与 AI 生成题同等待遇 */
-  parseSentence: publicQuery
+  parseSentence: privateQuery
     .input(
       z.object({
         kind: kindEnum,
@@ -86,7 +86,7 @@ export const methodRouter = createRouter({
     }),
 
   /** 篇章结构图：AI 绘图生成水墨结构示意，按篇章缓存；绘图渠道不可用时静默降级；真题/生成题通用 */
-  structureImage: publicQuery
+  structureImage: privateQuery
     .input(z.object({ kind: kindEnum, refId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();

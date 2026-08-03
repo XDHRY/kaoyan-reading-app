@@ -1,56 +1,41 @@
 import { z } from "zod";
 import { eq, and, asc, desc } from "drizzle-orm";
-import { createRouter, publicQuery } from "./middleware";
+import { TRPCError } from "@trpc/server";
+import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { users, vocabItems, wrongItems, passages } from "@db/schema";
 import { resolveBinding, callChat, callImage } from "./channelRouter";
 
-/** 用户（轻量昵称制） */
+/** 用户（轻量昵称制）：只暴露安全字段，凭证哈希绝不出库 */
 export const userRouter = createRouter({
   list: publicQuery.query(async () => {
     const db = getDb();
-    return db.select().from(users).orderBy(asc(users.id));
+    const rows = await db
+      .select({ id: users.id, name: users.name, avatarChar: users.avatarChar, createdAt: users.createdAt })
+      .from(users)
+      .orderBy(asc(users.id));
+    return rows;
   }),
-
-  create: publicQuery
-    .input(z.object({ name: z.string().min(1).max(32) }))
-    .mutation(async ({ input }) => {
-      const db = getDb();
-      const name = input.name.trim();
-      const existing = await db.query.users.findFirst({ where: eq(users.name, name) });
-      if (existing) return existing;
-      const [{ id }] = await db.insert(users).values({ name }).$returningId();
-      return db.query.users.findFirst({ where: eq(users.id, id) });
-    }),
-
-  rename: publicQuery
-    .input(z.object({ id: z.number(), name: z.string().min(1).max(32) }))
-    .mutation(async ({ input }) => {
-      const db = getDb();
-      await db.update(users).set({ name: input.name.trim() }).where(eq(users.id, input.id));
-      return { ok: true };
-    }),
 });
 
-/** 生词本 */
+/** 生词本（全部 private：userId 只从 session 取，写操作校验归属） */
 export const vocabRouter = createRouter({
-  list: publicQuery
-    .input(z.object({ userId: z.number(), familiarity: z.number().optional() }))
-    .query(async ({ input }) => {
+  list: privateQuery
+    .input(z.object({ familiarity: z.number().optional() }).optional())
+    .query(async ({ ctx, input }) => {
       const db = getDb();
       const rows = await db
         .select()
         .from(vocabItems)
-        .where(eq(vocabItems.userId, input.userId))
+        .where(eq(vocabItems.userId, ctx.user.id))
         .orderBy(desc(vocabItems.createdAt));
-      return input.familiarity !== undefined ? rows.filter((r) => r.familiarity === input.familiarity) : rows;
+      return input?.familiarity !== undefined ? rows.filter((r) => r.familiarity === input.familiarity) : rows;
     }),
 
   /** AI 查词：先查缓存（本用户已收录的直接返回），否则调用默认对话渠道翻译 */
-  lookup: publicQuery
+  lookup: privateQuery
     .input(
       z.object({
-        userId: z.number(),
         word: z.string().min(1).max(64),
         context: z.string().max(2000).optional(),
         passageId: z.number().optional(),
@@ -58,13 +43,14 @@ export const vocabRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      const uid = ctx.user.id;
       const word = input.word.trim().toLowerCase();
       const cached = await db.query.vocabItems.findFirst({
-        where: and(eq(vocabItems.userId, input.userId), eq(vocabItems.word, word)),
+        where: and(eq(vocabItems.userId, uid), eq(vocabItems.word, word)),
       });
       if (cached) return { item: cached, cached: true };
 
-      const resolved = await resolveBinding("vocab_lookup", "chat", ctx.user?.id);
+      const resolved = await resolveBinding("vocab_lookup", "chat", uid);
       if (!resolved) throw new Error("没有可用的对话渠道，请先在「模型」里配置");
       const prompt = `你是考研英语词典。给出单词 "${word}" 的考研语境释义。
 ${input.context ? `出处原句：${input.context.slice(0, 500)}` : ""}
@@ -94,7 +80,7 @@ ${input.context ? `出处原句：${input.context.slice(0, 500)}` : ""}
       const [{ id }] = await db
         .insert(vocabItems)
         .values({
-          userId: input.userId,
+          userId: uid,
           word,
           zh,
           context: contextZh ? `${input.context ?? ""}\n译：${contextZh}` : (input.context ?? null),
@@ -105,21 +91,21 @@ ${input.context ? `出处原句：${input.context.slice(0, 500)}` : ""}
       return { item, cached: false };
     }),
 
-  setFamiliarity: publicQuery
+  setFamiliarity: privateQuery
     .input(z.object({ id: z.number(), familiarity: z.number().min(0).max(2) }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      await assertVocabOwner(input.id, ctx.user.id);
       await db.update(vocabItems).set({ familiarity: input.familiarity }).where(eq(vocabItems.id, input.id));
       return { ok: true };
     }),
 
   /** 记忆配图：AI 绘图生成单词意象图，缓存于词条 */
-  image: publicQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+  image: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
     const db = getDb();
-    const item = await db.query.vocabItems.findFirst({ where: eq(vocabItems.id, input.id) });
-    if (!item) throw new Error("词条不存在");
+    const item = await assertVocabOwner(input.id, ctx.user.id);
     if (item.image) return { image: item.image, cached: true };
-    const resolved = await resolveBinding("default_image", "image", ctx.user?.id);
+    const resolved = await resolveBinding("default_image", "image", ctx.user.id);
     if (!resolved) throw new Error("未配置绘图渠道，请先到「模型」里绑定绘图模型");
     const prompt = [
       "Minimalist Chinese ink-wash illustration on rice paper visualizing the English word",
@@ -133,25 +119,42 @@ ${input.context ? `出处原句：${input.context.slice(0, 500)}` : ""}
     return { image: dataUrl, cached: false };
   }),
 
-  remove: publicQuery.input(z.object({ id: z.number() })).mutation(async ({ input }) => {
+  remove: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
     const db = getDb();
+    await assertVocabOwner(input.id, ctx.user.id);
     await db.delete(vocabItems).where(eq(vocabItems.id, input.id));
     return { ok: true };
   }),
 });
 
-/** 错题本 */
+async function assertVocabOwner(id: number, userId: number) {
+  const db = getDb();
+  const item = await db.query.vocabItems.findFirst({ where: eq(vocabItems.id, id) });
+  if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "词条不存在" });
+  if (item.userId !== userId) throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该词条" });
+  return item;
+}
+
+async function assertWrongOwner(id: number, userId: number) {
+  const db = getDb();
+  const item = await db.query.wrongItems.findFirst({ where: eq(wrongItems.id, id) });
+  if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "错题不存在" });
+  if (item.userId !== userId) throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该错题" });
+  return item;
+}
+
+/** 错题本（全部 private：userId 只从 session 取，写操作校验归属） */
 export const wrongRouter = createRouter({
-  list: publicQuery
-    .input(z.object({ userId: z.number(), mastered: z.boolean().optional() }))
-    .query(async ({ input }) => {
+  list: privateQuery
+    .input(z.object({ mastered: z.boolean().optional() }).optional())
+    .query(async ({ ctx, input }) => {
       const db = getDb();
       const rows = await db
         .select()
         .from(wrongItems)
-        .where(eq(wrongItems.userId, input.userId))
+        .where(eq(wrongItems.userId, ctx.user.id))
         .orderBy(desc(wrongItems.updatedAt));
-      const filtered = input.mastered !== undefined ? rows.filter((r) => r.mastered === input.mastered) : rows;
+      const filtered = input?.mastered !== undefined ? rows.filter((r) => r.mastered === input.mastered) : rows;
       // 补充篇章年份信息
       const ps = await db.select().from(passages);
       return filtered.map((w) => {
@@ -161,12 +164,11 @@ export const wrongRouter = createRouter({
     }),
 
   /** 重练判分：做对 → 已掌握；做错 → 尝试次数+1 */
-  retry: publicQuery
+  retry: privateQuery
     .input(z.object({ id: z.number(), answer: z.enum(["A", "B", "C", "D"]) }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const item = await db.query.wrongItems.findFirst({ where: eq(wrongItems.id, input.id) });
-      if (!item) throw new Error("错题不存在");
+      const item = await assertWrongOwner(input.id, ctx.user.id);
       const ok = input.answer === item.correctAnswer;
       await db
         .update(wrongItems)
@@ -175,14 +177,16 @@ export const wrongRouter = createRouter({
       return { ok, correctAnswer: item.correctAnswer };
     }),
 
-  unmaster: publicQuery.input(z.object({ id: z.number() })).mutation(async ({ input }) => {
+  unmaster: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
     const db = getDb();
+    await assertWrongOwner(input.id, ctx.user.id);
     await db.update(wrongItems).set({ mastered: false }).where(eq(wrongItems.id, input.id));
     return { ok: true };
   }),
 
-  remove: publicQuery.input(z.object({ id: z.number() })).mutation(async ({ input }) => {
+  remove: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
     const db = getDb();
+    await assertWrongOwner(input.id, ctx.user.id);
     await db.delete(wrongItems).where(eq(wrongItems.id, input.id));
     return { ok: true };
   }),

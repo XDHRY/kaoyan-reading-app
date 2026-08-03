@@ -36,7 +36,7 @@ export default function VocabPage() {
   };
 
   const { data, refetch } = trpc.vocab.list.useQuery(
-    { userId: user?.id ?? 0, familiarity: tab ?? undefined },
+    { familiarity: tab ?? undefined },
     { enabled: !!user },
   );
   const rows = (data ?? []) as VocabRow[];

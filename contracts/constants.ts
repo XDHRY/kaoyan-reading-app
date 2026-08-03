@@ -17,6 +17,12 @@ export const BINDING_ROLES = [
   ...AGENT_ROLES.map((r) => ({ id: r.id, name: r.name, kind: "chat" as const })),
   { id: "sentence_parser", name: "拆句教练", kind: "chat" },
   { id: "vocab_lookup", name: "查词词典", kind: "chat" },
+  { id: "agent_diff", name: "命题研究员", kind: "chat" },
+  { id: "agent_analyst", name: "错因分析师", kind: "chat" },
+  { id: "agent_advisor", name: "备考参谋", kind: "chat" },
+  { id: "essay_outliner", name: "作文提纲师", kind: "chat" },
+  { id: "essay_drafter", name: "作文执笔", kind: "chat" },
+  { id: "essay_reviewer", name: "作文阅卷官", kind: "chat" },
 ] as const;
 
 /** 八大题型 */
@@ -50,4 +56,28 @@ export const SOP_STEPS = [
   { id: "S4", num: "肆", name: "定解题范围", nameEn: "Scope" },
   { id: "S5", num: "伍", name: "选项对比解题", nameEn: "Compare Options" },
   { id: "S6", num: "陆", name: "无解兜底", nameEn: "Fallback" },
+] as const;
+
+/** 错因六分法（诊断室/差异分析共享，前后端单一来源） */
+export const ERROR_TYPES = {
+  locate:     { zh: "定位错误", sopStep: "五题同定位",  desc: "找错了原文位置，答案区判错" },
+  comprehend: { zh: "理解偏差", sopStep: "选项对比解题", desc: "句子含义或逻辑关系理解错了" },
+  overinfer:  { zh: "过度推断", sopStep: "选项对比解题", desc: "把合理推断当成了原文事实" },
+  detail:     { zh: "细节忽略", sopStep: "定解题范围",   desc: "漏看了关键修饰词或限定条件" },
+  mistype:    { zh: "题型误判", sopStep: "读题3Q",       desc: "题型判错，用错了固定解法" },
+  vocab:      { zh: "词汇障碍", sopStep: "标段通读",     desc: "关键词词义理解错误" },
+} as const;
+export type ErrorType = keyof typeof ERROR_TYPES;
+
+/** 艾宾浩斯复习间隔（天）：阶段 0-5 */
+export const REVIEW_INTERVALS_DAYS = [1, 2, 4, 7, 15, 30] as const;
+
+/** v5 新增 Agent 角色（差异分析/错因诊断/备考建议/作文三件套） */
+export const AGENT_ROLES_V5 = [
+  { id: "agent_diff", name: "命题研究员", desc: "AI 答案与官方答案分歧的根源诊断" },
+  { id: "agent_analyst", name: "错因分析师", desc: "错题六分法诊断书" },
+  { id: "agent_advisor", name: "备考参谋", desc: "基于错题统计的个性化建议" },
+  { id: "essay_outliner", name: "作文提纲师", desc: "考研作文三段式提纲" },
+  { id: "essay_drafter", name: "作文执笔", desc: "按提纲逐段撰写高分段落" },
+  { id: "essay_reviewer", name: "作文阅卷官", desc: "按考研评分标准批改作文" },
 ] as const;

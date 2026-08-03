@@ -29,10 +29,7 @@ const BAMBOO = "#6b7f5e";
 
 export default function StatsPage() {
   const { user } = useUser();
-  const { data } = trpc.agent.stats.useQuery(
-    { userId: user?.id },
-    { enabled: !!user },
-  );
+  const { data } = trpc.agent.stats.useQuery(undefined, { enabled: !!user });
   const stats = data as StatsData | undefined;
 
   // 热力图：近 12 周（84 天）

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { and, eq, isNull, or } from "drizzle-orm";
-import { createRouter, publicQuery } from "./middleware";
+import { createRouter, privateQuery } from "./middleware";
 import type { TrpcContext } from "./context";
 import { getDb } from "./queries/connection";
 import { channels, bindings, type Channel, type ChannelConfig } from "@db/schema";
@@ -17,6 +17,25 @@ function toSafe<T extends { apiKey: string }>(c: T) {
 }
 
 const isAdmin = (ctx: TrpcContext) => ctx.user?.role === "admin";
+
+/** SSRF 防护：渠道地址必须 https，且不得指向内网/回环地址 */
+function assertSafeBaseUrl(url: string) {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error("渠道地址不是合法 URL");
+  }
+  if (u.protocol !== "https:") throw new Error("渠道地址必须使用 https（防明文泄钥）");
+  const h = u.hostname.toLowerCase();
+  if (
+    h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") ||
+    /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === "::1" || h.startsWith("fe80:")
+  ) {
+    throw new Error("渠道地址不允许指向内网或回环地址");
+  }
+}
 
 /** 渠道管理权限：管理员可管一切；普通用户只能管自己的个人渠道 */
 function canManageChannel(ctx: TrpcContext, ch: Channel): boolean {
@@ -37,7 +56,7 @@ const configSchema = z.object({
 
 export const channelRouter = createRouter({
   /** 渠道列表（key 已脱敏）：全站节点 + 我的个人节点；管理员可见全部 */
-  list: publicQuery.query(async ({ ctx }) => {
+  list: privateQuery.query(async ({ ctx }) => {
     const db = getDb();
     const rows = ctx.user
       ? isAdmin(ctx)
@@ -52,7 +71,7 @@ export const channelRouter = createRouter({
   }),
 
   /** 新增渠道：personal=true 存为我的个人节点；全站节点仅管理员可建 */
-  create: publicQuery
+  create: privateQuery
     .input(
       z.object({
         name: z.string().min(1).max(64),
@@ -69,9 +88,10 @@ export const channelRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const userId = input.personal ? (ctx.user?.id ?? null) : null;
+      const userId = ctx.user.id ? (input.personal ? ctx.user.id : null) : null;
       if (input.personal && !userId) throw new Error("请先登录再添加个人节点");
       if (!input.personal && !isAdmin(ctx)) throw new Error("全站节点仅管理员可管理");
+      assertSafeBaseUrl(input.baseUrl);
       if (input.isDefault && !userId) {
         await db.update(channels).set({ isDefault: false }).where(eq(channels.kind, input.kind));
       }
@@ -87,7 +107,7 @@ export const channelRouter = createRouter({
     }),
 
   /** 更新渠道（apiKey 传掩码原样则保留旧 key）；个人渠道仅本人/管理员，全站渠道仅管理员 */
-  update: publicQuery
+  update: privateQuery
     .input(
       z.object({
         id: z.number(),
@@ -108,6 +128,7 @@ export const channelRouter = createRouter({
       const old = await db.query.channels.findFirst({ where: eq(channels.id, id) });
       if (!old) throw new Error("渠道不存在");
       if (!canManageChannel(ctx, old)) throw new Error("无权修改该渠道");
+      if (rest.baseUrl) assertSafeBaseUrl(rest.baseUrl);
       if (isDefault && old.userId === null) {
         await db.update(channels).set({ isDefault: false }).where(eq(channels.kind, old.kind));
       }
@@ -121,7 +142,7 @@ export const channelRouter = createRouter({
     }),
 
   /** 删除渠道（连同其绑定） */
-  remove: publicQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+  remove: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
     const db = getDb();
     const ch = await db.query.channels.findFirst({ where: eq(channels.id, input.id) });
     if (!ch) throw new Error("渠道不存在");
@@ -132,7 +153,7 @@ export const channelRouter = createRouter({
   }),
 
   /** 拉取模型列表（用完整 key，服务端执行） */
-  fetchModels: publicQuery
+  fetchModels: privateQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
@@ -147,7 +168,7 @@ export const channelRouter = createRouter({
     }),
 
   /** 手动追加模型名（Anthropic 等无列表接口的协议用） */
-  addModel: publicQuery
+  addModel: privateQuery
     .input(z.object({ id: z.number(), model: z.string().min(1).max(128) }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
@@ -160,7 +181,7 @@ export const channelRouter = createRouter({
     }),
 
   /** 连通性测试 */
-  test: publicQuery
+  test: privateQuery
     .input(z.object({ id: z.number(), model: z.string().optional() }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
@@ -171,56 +192,53 @@ export const channelRouter = createRouter({
     }),
 
   /** 一键自检：可见渠道连通性 + 各角色按「我的个人绑定」解析试跑，标注来源 */
-  selfCheck: publicQuery.mutation(async ({ ctx }) => {
+  selfCheck: privateQuery.mutation(async ({ ctx }) => {
     const db = getDb();
     const userId = ctx.user?.id;
     const visible = ctx.user
       ? await db.select().from(channels).where(or(isNull(channels.userId), eq(channels.userId, ctx.user.id)))
       : await db.select().from(channels).where(isNull(channels.userId));
-    const channelResults: { id: number; name: string; kind: string; scope: string; ok: boolean; detail: string }[] = [];
-    for (const ch of visible) {
-      const scope = ch.userId ? "个人" : "全站";
-      if (!ch.enabled) {
-        channelResults.push({ id: ch.id, name: ch.name, kind: ch.kind, scope, ok: false, detail: "已停用" });
-        continue;
-      }
-      const r = await testChannel(ch);
-      channelResults.push({ id: ch.id, name: ch.name, kind: ch.kind, scope, ok: r.ok, detail: r.detail });
-    }
+    const channelResults = await Promise.all(
+      visible.map(async (ch) => {
+        const scope = ch.userId ? "个人" : "全站";
+        if (!ch.enabled) return { id: ch.id, name: ch.name, kind: ch.kind, scope, ok: false, detail: "已停用" };
+        const r = await testChannel(ch);
+        return { id: ch.id, name: ch.name, kind: ch.kind, scope, ok: r.ok, detail: r.detail };
+      }),
+    );
     const roles = [
       "default_chat", "default_image", "agent_structure", "agent_question", "agent_locator",
       "agent_solver", "agent_reviewer", "agent_crosscheck", "agent_generator", "sentence_parser",
+      "agent_diff", "agent_analyst", "agent_advisor",
+      "essay_outliner", "essay_drafter", "essay_reviewer", "vocab_lookup",
     ];
     const sourceLabel = (s?: string) =>
       s === "personal" ? "个人绑定" : s === "global" ? "全站绑定" : s === "default" ? "默认回落" : s === "any" ? "任意可用" : "";
-    const roleResults: { role: string; ok: boolean; source: string; detail: string }[] = [];
-    for (const role of roles) {
-      const kind = role === "default_image" ? "image" : "chat";
-      const resolved = await resolveBinding(role, kind, userId);
-      if (!resolved) {
-        roleResults.push({ role, ok: false, source: "", detail: "无可用绑定" });
-        continue;
-      }
-      const src = sourceLabel(resolved.source);
-      if (kind === "image") {
-        roleResults.push({ role, ok: true, source: src, detail: `${resolved.channel.name} · ${resolved.model}（绘图不试跑）` });
-        continue;
-      }
-      try {
-        const r = await callChat(resolved.channel, resolved.model, [{ role: "user", content: "ping" }], {
-          maxTokens: 16,
-          reasoningEffort: resolved.reasoningEffort,
-        });
-        roleResults.push({ role, ok: true, source: src, detail: `${resolved.channel.name} · ${r.model} 正常` });
-      } catch (e) {
-        roleResults.push({ role, ok: false, source: src, detail: e instanceof Error ? e.message.slice(0, 200) : String(e) });
-      }
-    }
+    const roleResults = await Promise.all(
+      roles.map(async (role) => {
+        const kind = role === "default_image" ? "image" : "chat";
+        const resolved = await resolveBinding(role, kind, userId);
+        if (!resolved) return { role, ok: false, source: "", detail: "无可用绑定" };
+        const src = sourceLabel(resolved.source);
+        if (kind === "image") {
+          return { role, ok: true, source: src, detail: `${resolved.channel.name} · ${resolved.model}（绘图不试跑）` };
+        }
+        try {
+          const r = await callChat(resolved.channel, resolved.model, [{ role: "user", content: "ping" }], {
+            maxTokens: 16,
+            reasoningEffort: resolved.reasoningEffort,
+          });
+          return { role, ok: true, source: src, detail: `${resolved.channel.name} · ${r.model} 正常` };
+        } catch (e) {
+          return { role, ok: false, source: src, detail: e instanceof Error ? e.message.slice(0, 200) : String(e) };
+        }
+      }),
+    );
     return { channels: channelResults, roles: roleResults };
   }),
 
   /** 绑定列表：全站绑定 + 我的个人绑定（管理员看全部） */
-  listBindings: publicQuery.query(async ({ ctx }) => {
+  listBindings: privateQuery.query(async ({ ctx }) => {
     const db = getDb();
     if (ctx.user && isAdmin(ctx)) return db.select().from(bindings);
     if (ctx.user) {
@@ -230,7 +248,7 @@ export const channelRouter = createRouter({
   }),
 
   /** 设置绑定（reasoningEffort 为角色覆盖值，null=跟随渠道；personal=true 存为当前用户的个人覆盖） */
-  setBinding: publicQuery
+  setBinding: privateQuery
     .input(
       z.object({
         role: z.string(),
@@ -276,7 +294,7 @@ export const channelRouter = createRouter({
     }),
 
   /** 删除绑定（personal=true 删自己的个人覆盖；全站绑定仅管理员） */
-  removeBinding: publicQuery
+  removeBinding: privateQuery
     .input(z.object({ role: z.string(), personal: z.boolean().default(false) }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
@@ -291,7 +309,7 @@ export const channelRouter = createRouter({
     }),
 
   /** 供内部 Agent 使用：按角色取渠道+模型（含完整 key，不出服务端） */
-  resolve: publicQuery
+  resolve: privateQuery
     .input(z.object({ role: z.string(), kind: z.enum(["chat", "image"]).default("chat") }))
     .query(async ({ ctx, input }) => {
       const resolved = await resolveBinding(input.role, input.kind, ctx.user?.id);

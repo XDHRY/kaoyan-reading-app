@@ -46,6 +46,8 @@ export type SolveItem = {
   evidenceMap?: string;
   reasoning?: string;
   takeaway?: string;
+  /** v5：80 字内本题复盘（旧解析可能缺省） */
+  reflection?: string;
   methodRefs?: MethodRef[];
   options?: { label: string; verdict: string; flawType?: string; analysis: string; trap?: string }[];
 };

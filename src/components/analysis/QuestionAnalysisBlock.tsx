@@ -8,6 +8,7 @@ import {
   type QAItem,
   type SolveItem,
 } from "@/lib/analysisTypes";
+import { DiffAnalysisBlock } from "./DiffAnalysisBlock";
 
 interface Props {
   qNo: number;
@@ -16,6 +17,13 @@ interface Props {
   solvedItem: SolveItem;
   crosscheck: Crosscheck | null;
   clauseMap: Map<string, ClauseRow>;
+  /** 官方答案（真题有；与 AI 不一致时判分以官方为准） */
+  officialAnswer?: string;
+  /** 用户作答 */
+  myAnswer?: string;
+  /** 真题 or 仿真题（差异分析定位用） */
+  kind?: "exam" | "generated";
+  refId?: number;
 }
 
 /** 阶段标签：墨色小印 */
@@ -53,10 +61,12 @@ function CoachNote({ label, text, tone = "ink" }: { label: string; text?: string
 }
 
 /** 单题完整解析（真题/生成题通用）：审题 3Q → 定位 → 解题 → 方法应用卡 → 交叉验证旗标 */
-export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem, crosscheck, clauseMap }: Props) {
+export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem, crosscheck, clauseMap, officialAnswer, myAnswer, kind, refId }: Props) {
   const qa = qAnalysis.find((x) => x.qNo === qNo);
   const lc = locateResult.find((x) => x.qNo === qNo);
   const flag = crosscheck && !crosscheck.skipped ? crosscheck.items.find((x) => x.qNo === qNo) : undefined;
+  const diverge = !!officialAnswer && officialAnswer !== solvedItem.answer;
+  const showDiff = diverge && !!kind && refId != null;
 
   return (
     <div className="mt-4 pt-4 border-t border-[var(--line)] space-y-5 text-[14.5px]">
@@ -98,10 +108,31 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
         <StageSeal no="叁" zh="解题定夺" en="SOLVE" />
         <div className="rounded-[2px] border border-[var(--line)] bg-[var(--paper-deep)]/40 p-3 space-y-3">
           <p className="text-[15px]">
-            答案 <b className="text-[var(--vermilion)] text-[20px] mx-1">{solvedItem.answer}</b>
-            {solvedItem.answerFeature && <span className="text-[13px] text-[var(--bamboo)] font-bold">〔{solvedItem.answerFeature}〕</span>}
+            {officialAnswer ? (
+              <>
+                官方答案 <b className="text-[var(--bamboo)] text-[20px] mx-1">{officialAnswer}</b>
+                <span className={`text-[13px] ml-1 ${diverge ? "text-[var(--ink-3)] line-through" : "text-[var(--ink-3)]"}`}>
+                  AI 参考 {solvedItem.answer}{!diverge && " · 与官方一致 ✓"}
+                </span>
+              </>
+            ) : (
+              <>
+                答案 <b className="text-[var(--vermilion)] text-[20px] mx-1">{solvedItem.answer}</b>
+                {solvedItem.answerFeature && <span className="text-[13px] text-[var(--bamboo)] font-bold">〔{solvedItem.answerFeature}〕</span>}
+              </>
+            )}
             {solvedItem.answerZh && <span className="text-[var(--ink-2)]"> {solvedItem.answerZh}</span>}
+            {myAnswer && (
+              <span className={`ml-2 text-[13px] font-bold ${myAnswer === (officialAnswer ?? solvedItem.answer) ? "text-[var(--bamboo)]" : "text-[var(--vermilion)]"}`}>
+                你选 {myAnswer}{myAnswer === (officialAnswer ?? solvedItem.answer) ? " ✓" : " ✗"}
+              </span>
+            )}
           </p>
+          {diverge && (
+            <p className="rounded-[2px] border border-[var(--vermilion)]/40 bg-[var(--vermilion)]/5 px-3 py-2 text-[13px] leading-relaxed">
+              ⚖ AI 参考 <b>{solvedItem.answer}</b> 与官方答案 <b className="text-[var(--bamboo)]">{officialAnswer}</b> 不一致——判分以官方答案为准。下方「差异分析」深挖命题逻辑。
+            </p>
+          )}
 
           {/* 证据映射 */}
           {(solvedItem.evidence || solvedItem.evidenceMap) && (
@@ -141,6 +172,13 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
             </div>
           )}
 
+          {/* 本题复盘（v5 新增字段，旧解析无此字段自动隐藏） */}
+          {solvedItem.reflection && (
+            <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)] border-t border-dashed border-[var(--line)] pt-2">
+              <b className="text-[var(--bamboo)]">本题复盘：</b>{solvedItem.reflection}
+            </p>
+          )}
+
           {/* 解题口诀 */}
           {solvedItem.takeaway && (
             <p className="text-[13.5px] font-bold text-[var(--vermilion)] border-t border-dashed border-[var(--line)] pt-2">
@@ -171,6 +209,11 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
         )}
         {crosscheck?.skipped && (
           <p className="mt-3 text-[12px] text-[var(--ink-3)]">⚑ 交叉验证本次跳过（{crosscheck.reason}）</p>
+        )}
+
+        {/* 模块A：AI 与官方差异分析 */}
+        {showDiff && (
+          <DiffAnalysisBlock kind={kind!} refId={refId!} qNo={qNo} aiAnswer={solvedItem.answer} officialAnswer={officialAnswer!} aiReasoning={solvedItem.reasoning} />
         )}
 
         {/* 方法应用卡 */}

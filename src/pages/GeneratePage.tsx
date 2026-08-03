@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { trpc } from "@/providers/trpc";
-import { useUser } from "@/hooks/useUser";
 import { BrushTitle, InkReveal, PaperCard } from "@/components/ink/decor";
 import { Seal } from "@/components/ink/Seal";
 import { GeneratedPractice, type GeneratedPayload } from "@/components/analysis/GeneratedPractice";
@@ -8,7 +7,6 @@ import { Q_TYPES } from "@contracts/types";
 
 export default function GeneratePage() {
   const utils = trpc.useUtils();
-  const { user } = useUser();
   const [topic, setTopic] = useState("");
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">("medium");
   const [focus, setFocus] = useState<string[]>([]);
@@ -74,7 +72,7 @@ export default function GeneratePage() {
               ))}
             </div>
             <button
-              onClick={() => generate.mutate({ topic, difficulty, focusTypes: focus, userId: user?.id })}
+              onClick={() => generate.mutate({ topic, difficulty, focusTypes: focus })}
               disabled={!topic || generate.isPending}
               className="w-full mt-5 px-4 py-3 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] text-[15px] font-bold print-shadow disabled:opacity-40"
             >

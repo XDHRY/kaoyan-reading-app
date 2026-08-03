@@ -1,0 +1,13 @@
+# Verifier 索引（append-only）
+
+## v1 — 2026-08-03
+- 位置：verifier/v1/
+- 度量：
+  1. `test_v5_api.py`（A/B/C/D 四套件，60+ 断言）全绿
+  2. `test_pipeline_v5.py` 流水线端到端（五段齐全/官方优先/reflection/methodRefs/闭环）
+  3. `quality_review.py` 92 条质量量规回归
+  4. `smoke_v5.py` Playwright 冒烟（游客/签到/沉浸/移动/控制台0报错）
+  5. `tsc --noEmit` 0 错误 + `npm run build` 成功
+  6. ≥3 角色扮演（萌新/老手/管理员）
+- 与前一版差异：首版。
+- 运行记录：verifier/runs/（每次执行追加带时间戳的记录）

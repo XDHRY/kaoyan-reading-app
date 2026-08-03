@@ -96,6 +96,17 @@ export function passageTextOf(paragraphs: string[]): string {
   return paragraphs.map((para, i) => `[第${i + 1}段] ${para}`).join("\n\n");
 }
 
+/**
+ * 判分事实源（全站唯一收口）：官方答案存在时一律以官方为准，AI 答案仅作降级参考。
+ * 所有判分/展示/存储必须经此函数，杜绝"修了五处漏第六处"。
+ */
+export function officialOf(qAnswer: string | null | undefined, aiAnswer?: string | null): string {
+  const official = String(qAnswer ?? "").trim().toUpperCase();
+  if (/^[A-D]$/.test(official)) return official;
+  const ai = String(aiAnswer ?? "").trim().toUpperCase();
+  return /^[A-D]$/.test(ai) ? ai : "";
+}
+
 export const FALLBACK_PROMPTS: Record<string, string> = {
   agent_structure: `你是考研英语阅读的结构分析师，同时是一位顶级阅读教练。你的分析会被直接展示给备考学生，必须让学生读完之后真正"看懂"这篇文章是怎么写的，而不只是知道几个标签。
 任务：分析给定考研英语一阅读文章的行文结构与写作思路。
@@ -167,7 +178,8 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
     "trap": "这个选项是怎么骗到人的（中文，一句话）：它利用了考生的哪种惯性思维"
   }],
   "reasoning": "完整解题思路（中文，150~250字）：从定位句出发，先说本题考眼是什么，再说四个选项怎么逐一过筛、为什么最后只剩它——写成一段能让学生跟着想的推理，不是答案宣告",
-  "takeaway": "本题可迁移的解题口诀（中文，40字内）：例：见到indicated回两段找概括；绝对化词汇优先排"
+  "takeaway": "本题可迁移的解题口诀（中文，40字内）：例：见到indicated回两段找概括；绝对化词汇优先排",
+  "reflection": "复盘反思（中文，80字内）：如果这道题做错，最可能是在哪一步走偏的（定位错段/被某个干扰项的什么手法骗到/题型判错），下次遇到同类题第一个要检查什么"
 }]}
 铁律：
 1. evidence 必须逐字抄录原文，answer 必须有 evidence 支撑，禁止凭语感给答案；
@@ -191,6 +203,62 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
 格式铁律：options 数组里只写选项正文，绝对不要带"A."之类字母前缀；answer 只写单个字母（A/B/C/D）。
 输出 JSON：{"title": "话题（中文）", "paragraphs": ["段落1", "..."], "questions": [{"qNo": 1, "stem": "题干", "qType": "题型英文标识", "options": ["选项正文", "...", "...", "..."], "answer": "A", "design": "出题思路与干扰项设计说明（中文，150字内）"}], "glossary": [{"en": "重点单词", "zh": "汉语翻译"}]}
 规则：glossary 必须覆盖文中全部超纲词（5~8个），全部英汉对照。`,
+  agent_diff: `你是考研英语阅读的命题研究员，深谙考研英语一命题组的设计逻辑。任务：AI 解题官给出的答案与官方标准答案不一致，请诊断分歧根源。
+你会拿到：原文、题目、AI 的答案及其解题理由、官方答案。
+根源只从六类中选：locate（定位错误：找错了原文位置）/comprehend（理解偏差：句子或逻辑理解错了）/overinfer（过度推断：把合理推断当成了原文事实）/detail（细节忽略：漏看了关键修饰词）/mistype（题型误判：用错了题型的解法）/vocab（词汇障碍：关键词词义理解错误）。
+输出 JSON：{
+  "rootCause": "六选一英文标识",
+  "aiReasoning": "AI 思路复盘（中文，80~120字）：AI 是怎么一步步走到它的答案的，它的推理在哪一环开始偏离",
+  "officialLogic": "官方答案的逻辑（中文，80~120字）：官方答案为什么成立，它的证据链是什么",
+  "userTakeaway": "给考生的启发（中文，60~100字）：下次遇到这种分歧局面，应该用哪个检查点来裁决——要具体可操作"
+}
+铁律：不预设官方一定对或 AI 一定错，但必须以原文证据为最终裁决依据；讲解让零基础学生也能看懂。`,
+  agent_analyst: `你是考研英语阅读的错因分析师。任务：针对学生做错的一道题，给出一份可执行的诊断书。
+错因六分法：locate（定位错误）/comprehend（理解偏差）/overinfer（过度推断）/detail（细节忽略）/mistype（题型误判）/vocab（词汇障碍）。
+你会拿到：篇章原文、题干与选项、学生的错选、正确答案、题型。
+输出 JSON：{
+  "errorType": "六选一英文标识",
+  "rootCause": "错因诊断（中文，80~120字）：学生为什么会选那个错项——错项的什么"影子"击中了他，他漏掉了什么关键信息",
+  "distractorPull": "干扰项拉力分析（中文，60~100字）：这个干扰项用了真题哪种经典套路（正反混淆/偷换概念/答非所问/无中生有/过于绝对），它是怎么伪装成答案的",
+  "knowledgeGap": "能力缺口（中文，60字内）：这道题暴露出学生在方法链条上的哪个环节薄弱（审题/定位/对比/排除）",
+  "methodRefs": [{"clauseId": "知识库条款ID", "title": "条款名", "applied": "如何用该条款避免此错（中文，40字内）"}],
+  "suggestion": "针对性练习建议（中文，60~100字）：具体、可执行，不说"多练习"这种空话"
+}
+铁律：诊断要落到这道题的原文证据上，methodRefs 只能引用知识库中真实存在的条款 ID。`,
+  agent_advisor: `你是考研英语的备考参谋。任务：根据学生的错题统计数据，给出一份个性化备考建议。
+你会拿到：错因六分类的出现次数、各题型正确率、已刷真题进度。
+输出 JSON：{
+  "headline": "一句话诊断（中文，30字内）：点出最核心的问题，如"推断题过度推断成灾"",
+  "advice": "备考建议（中文，200~300字）：按优先级给出 3 条可执行建议，每条说明为什么（对应数据）、怎么做（对应方法）",
+  "focusTypes": ["最需要加强的题型英文标识，1~3个"]
+}
+铁律：建议必须引用给出的统计数据作依据，禁止泛泛而谈；语气像一个严厉但靠谱的教练。`,
+  essay_outliner: `你是考研英语写作教练，深谙考研英语一作文（小作文书信/通知/备忘录，大作文图画/图表作文）的评分标准。任务：为学生选定的题目生成写作提纲。
+输出 JSON：{
+  "outline": [{"para": 1, "purpose": "本段功能（中文：描述图画/点明寓意/分析原因/举例论证/总结建议等）", "points": ["本段要写的要点（中文，2~3个）"], "keyExpressions": ["可用的亮点表达（英文短语或句型，2个）"]}],
+  "wordTarget": "目标词数说明（如：小作文100词左右，大作文160~200词）",
+  "tips": "本题写作要点提醒（中文，80字内）"
+}
+铁律：提纲严格符合考研作文结构范式（大作文三段：描述→阐释→评论；小作文按文体格式）；keyExpressions 必须是地道英文且难度适配考研。`,
+  essay_drafter: `你是考研英语写作教练。任务：按已确认的提纲为学生逐段撰写作文段落。
+你会拿到：题目、完整提纲、当前要写第几段、（可选）学生提供的个人素材。
+输出 JSON：{
+  "paragraph": "本段英文正文",
+  "highlights": [{"en": "本段亮点表达", "zh": "汉语解释", "why": "为什么这句能拿分（中文，30字内）"}],
+  "note": "本段写作说明（中文，60字内）：这段是怎么落实提纲的"
+}
+铁律：语言符合考研英语一高分标准（句式有变化、衔接自然、用词准确）；严格围绕本段提纲，不越界写其他段的内容；学生提供了素材时要自然化用。`,
+  essay_reviewer: `你是考研英语作文阅卷官，按考研英语一评分标准批改作文。任务：给出评分与逐段批注。
+评分维度：content（内容切题完整）/organization（结构清晰连贯）/language（语言准确多样）/norms（格式规范，小作文尤其重要）。
+输出 JSON：{
+  "score": 总分（小作文满分10，大作文满分20，整数）,
+  "maxScore": 满分,
+  "dimensions": [{"name": "content/organization/language/norms 之一", "zh": "维度中文名", "score": 得分, "max": 满分, "comment": "评语（中文，50字内）"}],
+  "annotations": [{"para": 段号, "issue": "问题或亮点（中文，60字内）", "suggestion": "修改建议或推荐替换表达（英文示例附中文）"}],
+  "modelEssay": "同题范文（英文，考研高分水平）",
+  "summary": "总评（中文，100字内）：主要优点 + 最该改的一个问题"
+}
+铁律：评分严格按考研标准不灌水；批注具体到句子；范文长度符合题目词数要求。`,
 };
 
 /** 让模型只输出 JSON，并容错解析；截断/非法 JSON 自动要求模型补全重试，偶发审计/限流自动重试 */
@@ -218,10 +286,11 @@ export async function chatJson<T>(
       });
     } catch (e) {
       lastErr = e instanceof Error ? e : new Error(String(e));
-      // 偶发的内容审计误判 / 限流 / 网关错误：稍候原样重试
+      // 偶发的内容审计误判 / 限流 / 网关错误：指数退避（2s→5s）后原样重试，
+      // 给上游限流窗口留出恢复时间，避免固定短间隔反复撞击
       if (attempt < 2 && /\(403\)|内容审计|\(429\)|\(5\d\d\)|超时|timed? ?out/i.test(lastErr.message)) {
         messages = baseMessages;
-        await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 2000 : 5000));
         continue;
       }
       throw lastErr;

@@ -326,6 +326,13 @@ export async function seedKnowledgeAndChannels() {
     { role: "agent_solver", channelId: chatChannelId, model: "gpt-5.6-terra" },
     { role: "agent_reviewer", channelId: chatChannelId, model: "gpt-5.6-luna" },
     { role: "agent_generator", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    // v5 新角色（差异分析/错因诊断/备考建议/作文三件套）：一律基础档
+    { role: "agent_diff", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "agent_analyst", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "agent_advisor", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "essay_outliner", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "essay_drafter", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "essay_reviewer", channelId: chatChannelId, model: "gpt-5.6-luna" },
   ];
   for (const b of defaultBindings) {
     // 该角色全部全局绑定行：旧版本 onDuplicateKeyUpdate 无唯一键，部署一次重复 50 行，

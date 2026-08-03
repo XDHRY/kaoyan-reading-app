@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { trpc } from "@/providers/trpc";
 import { PaperCard } from "@/components/ink/decor";
 import { ClickableText } from "@/components/ClickableText";
@@ -55,41 +55,65 @@ export function ArticleReader({ paragraphs, kind, refId, vocabPassageId, headerL
   const lookup = trpc.vocab.lookup.useMutation();
   const parseSentence = trpc.method.parseSentence.useMutation();
 
-  const { data: vocabRows, refetch: refetchVocab } = trpc.vocab.list.useQuery(
-    { userId: user?.id ?? 0 },
-    { enabled: !!user },
-  );
+  const { data: vocabRows, refetch: refetchVocab } = trpc.vocab.list.useQuery(undefined, { enabled: !!user });
   const inBook = useMemo(
     () => new Set(((vocabRows ?? []) as { word: string }[]).map((v) => v.word)),
     [vocabRows],
   );
 
+  const popElRef = useRef<HTMLDivElement>(null);
+  const wordSeqRef = useRef(0);
+  const sentSeqRef = useRef(0);
+
   const onSentenceClick = async (paraNo: number, sentIdx: number, sentence: string) => {
+    const seq = ++sentSeqRef.current;
     setSentPop({ paraNo, sentIdx, sentence, loading: true });
     try {
       const r = await parseSentence.mutateAsync({ kind, refId, paraNo, sentIdx, sentence });
+      if (seq !== sentSeqRef.current) return; // 竞态守卫：只认最后一次点击
       setSentPop({ paraNo, sentIdx, sentence, loading: false, data: r.analysis as SentPopData });
     } catch (e) {
+      if (seq !== sentSeqRef.current) return;
       setSentPop({ paraNo, sentIdx, sentence, loading: false, error: e instanceof Error ? e.message : "拆解失败" });
     }
   };
 
   async function onWordClick(word: string, e: React.MouseEvent) {
     if (!user || !articleRef.current) return;
+    const seq = ++wordSeqRef.current;
     const rect = articleRef.current.getBoundingClientRect();
-    const x = Math.min(e.clientX - rect.left, rect.width - 310);
+    const x = e.clientX - rect.left;
     const y = e.clientY - rect.top + 14;
     setPop({ word, x, y, loading: true });
     try {
-      const r = await lookup.mutateAsync({ userId: user.id, word, passageId: vocabPassageId });
+      const r = await lookup.mutateAsync({ word, passageId: vocabPassageId });
+      if (seq !== wordSeqRef.current) return; // 竞态守卫
       const ctx = (r.item?.context ?? "") as string;
       const ctxZh = ctx.includes("\n译：") ? ctx.split("\n译：")[1] : "";
       setPop({ word, x, y, loading: false, zh: r.item?.zh ?? "", contextZh: ctxZh });
       refetchVocab();
     } catch (err) {
+      if (seq !== wordSeqRef.current) return;
       setPop({ word, x, y, loading: false, error: err instanceof Error ? err.message : "查词失败" });
     }
   }
+
+  // 气泡钳制：挂载后实测尺寸，左右不越界、触底则上翻
+  useEffect(() => {
+    const el = popElRef.current;
+    const host = articleRef.current;
+    if (!pop || !el || !host) return;
+    const hostRect = host.getBoundingClientRect();
+    const bw = el.offsetWidth;
+    const bh = el.offsetHeight;
+    let x = Math.max(4, Math.min(pop.x, hostRect.width - bw - 4));
+    let y = pop.y;
+    if (y + bh > hostRect.height - 4) {
+      y = Math.max(4, pop.y - bh - 28); // 上翻到点击位置上方
+    }
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+  }, [pop]);
 
   return (
     <div className="relative h-fit" ref={articleRef}>
@@ -128,9 +152,9 @@ export function ArticleReader({ paragraphs, kind, refId, vocabPassageId, headerL
           ))}
         </div>
         {children}
-        {/* 查词气泡 */}
+        {/* 查词气泡（位置由钳制 effect 实测修正） */}
         {pop && (
-          <div className="vocab-pop" style={{ left: pop.x, top: pop.y }} onClick={(e) => e.stopPropagation()}>
+          <div className="vocab-pop" ref={popElRef} style={{ left: pop.x, top: pop.y }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-baseline justify-between">
               <span className="pop-word">{pop.word}</span>
               <button className="text-[16px] px-1" onClick={() => setPop(null)}>×</button>

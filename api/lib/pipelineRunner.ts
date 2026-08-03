@@ -9,6 +9,7 @@ import {
   chatJson,
   promptOf,
   extractQTypes,
+  officialOf,
   type ContentPack,
 } from "./agentCore";
 
@@ -16,6 +17,13 @@ type StageRec = { stage: string; status: "pending" | "running" | "ok" | "error";
 
 const MAX_RETRY = 2;
 const STAGE_ORDER = ["structure", "question", "locate", "solve", "crosscheck"];
+/** 总 deadline：25 分钟。
+ * 实测推理模型节奏：结构+审题并行 ~2min、定位 ~1.5min、解题（含一次打回重解）可达 ~9min、
+ * 复核 ~2min —— 现实最坏 ≈15min；25 分钟保留 1.7 倍安全余量，又仍能拦住真正的死等 */
+const JOB_DEADLINE_MS = 25 * 60 * 1000;
+/** 任务级心跳：长跑 LLM 调用期间每 60s 写一次库（updatedAt 随写刷新），
+ * 防止单次调用超过僵尸判定窗口（10min）时，健康任务被误判为僵尸 */
+const HEARTBEAT_TICK_MS = 60 * 1000;
 
 /** methodRefs 服务端校验：剔除幻觉条款 ID */
 async function sanitizeMethodRefs(solved: Record<string, unknown>[]): Promise<void> {
@@ -48,12 +56,25 @@ export async function runPipelineJob(jobId: number): Promise<void> {
     : STAGE_ORDER.map((s) => ({ stage: s, status: "pending" as const }));
   const payload: Record<string, unknown> = { ...(job.payload ?? {}) };
 
+  const jobStartTs = Date.now();
+  /** 每阶段开始前检查总 deadline，防止极端慢上游导致无限静默等待 */
+  const checkDeadline = () => {
+    if (Date.now() - jobStartTs > JOB_DEADLINE_MS) {
+      throw new Error("任务超过 25 分钟总时限，已中止（可点重试从断点续跑）");
+    }
+  };
+
+  /** 任务级心跳定时器：LLM 长调用期间也持续刷新 updatedAt，僵尸判定永不误伤活任务 */
+  const heartbeat = setInterval(() => {
+    void save(jobId, { stage: stages.find((s) => s.status === "running")?.stage ?? job.stage }).catch(() => {});
+  }, HEARTBEAT_TICK_MS);
+
   const setStage = async (stage: string, status: StageRec["status"], extra: Partial<StageRec> = {}) => {
     const rec = stages.find((s) => s.stage === stage)!;
     rec.status = status;
     if (status === "running") rec.startedAt = Date.now();
     Object.assign(rec, extra);
-    await save(jobId, { stage, stages, payload });
+    await save(jobId, { stage, stages, payload }); // updatedAt 随写库自动刷新 = 天然心跳
   };
 
   try {
@@ -66,6 +87,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
 
     // —— 阶段 1+2：结构与审题（并行）——
     if (!payload.structure || !payload.qAnalysis) {
+      checkDeadline();
       const t0 = Date.now();
       await setStage("structure", "running");
       await setStage("question", "running");
@@ -115,6 +137,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
 
     // —— 阶段 3：定位 ——
     if (!payload.locate) {
+      checkDeadline();
       const t0 = Date.now();
       await setStage("locate", "running");
       try {
@@ -136,6 +159,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
 
     // —— 阶段 4：解题 + 校验（打回重跑）——
     if (!payload.solved) {
+      checkDeadline();
       const t0 = Date.now();
       await setStage("solve", "running");
       try {
@@ -183,16 +207,25 @@ export async function runPipelineJob(jobId: number): Promise<void> {
         payload.trace = trace;
         payload.modelSolve = lastModel;
 
-        // 判分
+        // 判分：官方答案为唯一基准（officialOf 收口），AI 答案仅作无官方时的降级
         if (job.answers) {
           const verdicts: Record<string, boolean> = {};
           for (const item of solveData!.items as { qNo: number; answer: string }[]) {
             const q = content.questions.find((x) => x.qNo === item.qNo);
             const mine = q ? job.answers[q.key] : undefined;
-            if (q && mine) verdicts[q.key] = mine === item.answer;
+            if (q && mine) {
+              const official = officialOf(q.answer, item.answer);
+              if (official) verdicts[q.key] = mine === official;
+            }
           }
           payload.verdicts = verdicts;
         }
+        // 官方答案一并入产物，供前端"答案揭示"与差异分析
+        payload.officialAnswers = content.questions.map((q) => ({
+          qNo: q.qNo,
+          official: q.answer ?? null,
+          ai: (solveData!.items as { qNo: number; answer: string }[]).find((s) => s.qNo === q.qNo)?.answer ?? null,
+        }));
         await setStage("solve", "ok", { elapsedMs: Date.now() - t0 });
       } catch (e) {
         await setStage("solve", "error", { error: e instanceof Error ? e.message : String(e) });
@@ -202,6 +235,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
 
     // —— 阶段 5：交叉验证（第二模型陪审团；失败不阻塞）——
     if (!payload.crosscheck) {
+      checkDeadline();
       const t0 = Date.now();
       await setStage("crosscheck", "running");
       try {
@@ -258,5 +292,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
       payload,
       stages,
     });
+  } finally {
+    clearInterval(heartbeat);
   }
 }

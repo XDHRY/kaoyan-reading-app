@@ -100,6 +100,7 @@ export const authRouter = createRouter({
             salt,
             recoveryQuestion: input.recoveryQuestion.trim(),
             recoveryHash: hashSecret(normalizeRecoveryAnswer(input.recoveryAnswer), salt),
+            recoverySalt: salt,
             avatarChar: input.avatarChar?.trim() || name.charAt(0),
           })
           .where(eq(users.id, existing.id));
@@ -115,6 +116,7 @@ export const authRouter = createRouter({
           salt,
           recoveryQuestion: input.recoveryQuestion.trim(),
           recoveryHash: hashSecret(normalizeRecoveryAnswer(input.recoveryAnswer), salt),
+          recoverySalt: salt,
           avatarChar: input.avatarChar?.trim() || name.charAt(0),
         })
         .$returningId();
@@ -195,7 +197,8 @@ export const authRouter = createRouter({
       if (!user || !user.recoveryHash) {
         throw new TRPCError({ code: "NOT_FOUND", message: "未找到该用户或其未设置密保" });
       }
-      const ok = verifySecret(normalizeRecoveryAnswer(input.recoveryAnswer), user.salt, user.recoveryHash);
+      // 密保专用盐（与密码盐解耦）；存量行 recoverySalt 为空时回落旧盐
+      const ok = verifySecret(normalizeRecoveryAnswer(input.recoveryAnswer), user.recoverySalt || user.salt, user.recoveryHash);
       if (!ok) {
         throw new TRPCError({ code: "UNAUTHORIZED", message: "密保答案不正确" });
       }
@@ -239,11 +242,13 @@ export const authRouter = createRouter({
       if (!user || !verifySecret(input.password, user!.salt, user!.passwordHash)) {
         throw new TRPCError({ code: "UNAUTHORIZED", message: "密码不正确" });
       }
+      const recoverySalt = newSalt();
       await db
         .update(users)
         .set({
           recoveryQuestion: input.recoveryQuestion.trim(),
-          recoveryHash: hashSecret(normalizeRecoveryAnswer(input.recoveryAnswer), user!.salt),
+          recoveryHash: hashSecret(normalizeRecoveryAnswer(input.recoveryAnswer), recoverySalt),
+          recoverySalt,
         })
         .where(eq(users.id, user!.id));
       return { ok: true };

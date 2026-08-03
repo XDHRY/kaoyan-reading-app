@@ -2,7 +2,10 @@ import { Routes, Route } from "react-router";
 import { Layout } from "@/components/Layout";
 import { UserProvider } from "@/hooks/useUser";
 import { FontSizeProvider } from "@/hooks/useFontSize";
+import { ThemeProvider } from "@/hooks/useTheme";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ProfileGate } from "@/components/ProfileGate";
+import { ToastProvider } from "@/hooks/useToast";
 import Home from "@/pages/Home";
 import SopPage from "@/pages/SopPage";
 import LibraryPage from "@/pages/LibraryPage";
@@ -17,15 +20,21 @@ import StatsPage from "@/pages/StatsPage";
 import MePage from "@/pages/MePage";
 import HistoryPage from "@/pages/HistoryPage";
 import AdminPage from "@/pages/AdminPage";
+import InsightPage from "@/pages/InsightPage";
+import EssayPage from "@/pages/EssayPage";
+import EssayDraftPage from "@/pages/EssayDraftPage";
 import NotFound from "@/pages/NotFound";
 
 export default function App() {
   return (
     <FontSizeProvider>
-      <UserProvider>
-        <ProfileGate />
-        <Layout>
-          <Routes>
+      <ThemeProvider>
+        <UserProvider>
+          <ToastProvider>
+          <ProfileGate />
+          <Layout>
+            <ErrorBoundary>
+              <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/sop" element={<SopPage />} />
             <Route path="/library" element={<LibraryPage />} />
@@ -40,10 +49,16 @@ export default function App() {
             <Route path="/guide" element={<GuidePage />} />
             <Route path="/me" element={<MePage />} />
             <Route path="/admin" element={<AdminPage />} />
+            <Route path="/insight" element={<InsightPage />} />
+            <Route path="/essay" element={<EssayPage />} />
+            <Route path="/essay/draft/:draftId" element={<EssayDraftPage />} />
             <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Layout>
-      </UserProvider>
+              </Routes>
+            </ErrorBoundary>
+          </Layout>
+          </ToastProvider>
+        </UserProvider>
+      </ThemeProvider>
     </FontSizeProvider>
   );
 }

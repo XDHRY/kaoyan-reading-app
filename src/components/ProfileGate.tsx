@@ -2,6 +2,17 @@ import { useState } from "react";
 import { useUser } from "@/hooks/useUser";
 import { trpc } from "@/providers/trpc";
 import { Seal } from "@/components/ink/Seal";
+import { safeStorage } from "@/lib/safeStorage";
+
+export const GUEST_KEY = "ky_guest_mode";
+
+/** 游客模式：顶栏「签到」按钮清掉此标记即可唤回闸门 */
+export function dismissGate() {
+  safeStorage.set(GUEST_KEY, "1");
+}
+export function recallGate() {
+  safeStorage.remove(GUEST_KEY);
+}
 
 type Mode = "login" | "register" | "recover";
 
@@ -19,8 +30,9 @@ export function ProfileGate() {
   const [fetchedQ, setFetchedQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [guest, setGuest] = useState(() => safeStorage.get(GUEST_KEY) === "1");
 
-  if (!ready || user) return null;
+  if (!ready || user || guest) return null;
 
   const reset = (m: Mode) => {
     setMode(m);
@@ -226,6 +238,13 @@ export function ProfileGate() {
         <p className="text-[12px] text-[var(--ink-3)] mt-4 text-center leading-relaxed">
           密码与密保答案均加密存储，本站不保存明文。练习记录、错题本、生词本全部归属你的账号。
         </p>
+
+        <button
+          onClick={() => { dismissGate(); setGuest(true); }}
+          className="w-full mt-3 py-2 text-[13px] text-[var(--ink-3)] border border-dashed border-[var(--line)] rounded-[2px] hover:border-[var(--ink-2)] hover:text-[var(--ink-2)]"
+        >
+          先随便逛逛（SOP 图谱、指南、真题文章都能看；交卷解析时再签到）
+        </button>
       </div>
     </div>
   );

@@ -31,7 +31,10 @@ export interface PipelineJobView {
 export function usePipelineJob(kind: "exam" | "generated", refId: number) {
   const { user } = useUser();
   const [jobId, setJobId] = useState<number | null>(null);
+  /** 收养守卫：start 之后不再被晚到的 activeQ 旧任务覆盖 */
   const adoptRef = useRef(false);
+  /** 撤销守卫：用户主动"再做一遍/载入历史"后，不再复活旧任务 */
+  const dismissedRef = useRef(false);
   const startMut = trpc.agent.startPipeline.useMutation();
   const retryMut = trpc.agent.retryPipeline.useMutation();
 
@@ -42,10 +45,11 @@ export function usePipelineJob(kind: "exam" | "generated", refId: number) {
   );
   useEffect(() => {
     adoptRef.current = false;
+    dismissedRef.current = false;
     setJobId(null);
   }, [kind, refId]);
   useEffect(() => {
-    if (adoptRef.current || !activeQ.data) return;
+    if (adoptRef.current || dismissedRef.current || !activeQ.data) return;
     adoptRef.current = true;
     setJobId(activeQ.data.id);
   }, [activeQ.data]);
@@ -68,6 +72,9 @@ export function usePipelineJob(kind: "exam" | "generated", refId: number) {
   }, [running]);
 
   const start = async (answers?: Record<string, string>) => {
+    // 先关收养门再发起：防止慢网络下 activeQ 旧任务晚到覆盖新任务
+    adoptRef.current = true;
+    dismissedRef.current = false;
     const r = await startMut.mutateAsync({ kind, refId, answers });
     setJobId(r.jobId);
     setNow(Date.now());
@@ -79,7 +86,11 @@ export function usePipelineJob(kind: "exam" | "generated", refId: number) {
     await statusQ.refetch();
   };
 
-  const reset = () => setJobId(null);
+  /** 主动放弃当前任务视图（再做一遍/载入历史）：关门，防旧任务复活 */
+  const reset = () => {
+    dismissedRef.current = true;
+    setJobId(null);
+  };
 
   return {
     job: (statusQ.data ?? null) as PipelineJobView | null,

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { trpc } from "@/providers/trpc";
+import { safeStorage } from "@/lib/safeStorage";
 
 export interface SessionUser {
   id: number;
@@ -30,7 +31,7 @@ const Ctx = createContext<UserCtx | null>(null);
 const TOKEN_KEY = "ky_session_token";
 
 export function getSessionToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return safeStorage.get(TOKEN_KEY);
 }
 
 export function UserProvider({ children }: { children: ReactNode }) {
@@ -47,10 +48,12 @@ export function UserProvider({ children }: { children: ReactNode }) {
           if (alive && me) {
             setUser({ id: me.id, name: me.name, avatarChar: me.avatarChar, hasRecovery: me.hasRecovery, role: me.role });
           } else if (alive) {
-            localStorage.removeItem(TOKEN_KEY);
+            safeStorage.remove(TOKEN_KEY);
           }
-        } catch {
-          if (alive) localStorage.removeItem(TOKEN_KEY);
+        } catch (e) {
+          // 仅 401（会话确实失效）才清除 token；网络抖动/5xx 保留登录态，下次自动恢复
+          const msg = e instanceof Error ? e.message : "";
+          if (alive && /UNAUTHORIZED|401/.test(msg)) safeStorage.remove(TOKEN_KEY);
         }
       }
       if (alive) setReady(true);
@@ -62,7 +65,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const adopt = (token: string, u: SessionUser) => {
-    localStorage.setItem(TOKEN_KEY, token);
+    safeStorage.set(TOKEN_KEY, token);
     setUser(u);
   };
 
@@ -94,7 +97,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     } catch {
       /* 忽略 */
     }
-    localStorage.removeItem(TOKEN_KEY);
+    safeStorage.remove(TOKEN_KEY);
     setUser(null);
     utils.invalidate();
   };

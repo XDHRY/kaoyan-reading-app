@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import superjson from "superjson";
 import type { AppRouter } from "../../api/router";
 import type { ReactNode } from "react";
+import { safeStorage } from "@/lib/safeStorage";
 
 export const trpc = createTRPCReact<AppRouter>();
 
@@ -16,7 +17,7 @@ const trpcClient = trpc.createClient({
       url: "/api/trpc",
       transformer: superjson,
       headers() {
-        const token = localStorage.getItem(TOKEN_KEY);
+        const token = safeStorage.get(TOKEN_KEY);
         return token ? { "x-session-token": token } : {};
       },
       fetch(input, init) {

@@ -1,15 +1,40 @@
 import { z } from "zod";
-import { and, eq, asc, desc, inArray } from "drizzle-orm";
+import { and, eq, asc, desc, inArray, gt } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs, siteSettings } from "@db/schema";
-import { callChat, resolveBinding } from "./channelRouter";
-import { getActivePrompt } from "./contentRouter";
+import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs, siteSettings, answerDiffs } from "@db/schema";
 import { buildMethodContext } from "./lib/methodKnowledge";
 import { runPipelineJob } from "./lib/pipelineRunner";
-import { loadContent, normalizeGenerated } from "./lib/agentCore";
-import type { ChatMessage } from "./llm/client";
+import { loadContent, normalizeGenerated, chatJson, promptOf, officialOf, passageTextOf } from "./lib/agentCore";
+import { ERROR_TYPES } from "@contracts/constants";
+
+/** 错因六分法合法键集合（差异分析 rootCause 的校验口径，与 insightRouter 一致） */
+const VALID_ROOT_CAUSES = new Set(Object.keys(ERROR_TYPES));
+/** 模型偶发返回中文错因名时的反查表（含常见同义写法） */
+const ROOT_CAUSE_ZH: Record<string, string> = {
+  定位错误: "locate", 定位偏差: "locate",
+  理解偏差: "comprehend", 理解错误: "comprehend",
+  过度推断: "overinfer", 过度推理: "overinfer",
+  细节忽略: "detail", 细节疏漏: "detail",
+  题型误判: "mistype",
+  词汇障碍: "vocab", 词汇问题: "vocab",
+};
+/**
+ * 从模型输出里提取六选一错因标识：容忍键名变体（root_cause/cause/errorType）、
+ * 大小写、中文写法、以及把标识嵌在解释文字里的情况；实在提取不到返回空串交由调用方决定。
+ */
+function pickRootCause(data: Record<string, unknown>): string {
+  const raw = String(data.rootCause ?? data.root_cause ?? data.cause ?? data.errorType ?? "").trim();
+  if (!raw) return "";
+  const lower = raw.toLowerCase();
+  if (VALID_ROOT_CAUSES.has(lower)) return lower;
+  const zhKey = ROOT_CAUSE_ZH[raw.replace(/[（(].*$/, "").trim()];
+  if (zhKey) return zhKey;
+  for (const k of VALID_ROOT_CAUSES) if (lower.includes(k)) return k;
+  for (const [zh, en] of Object.entries(ROOT_CAUSE_ZH)) if (raw.includes(zh)) return en;
+  return "";
+}
 
 /** 从审题结果提取题型集合，用于知识引擎精准装配 */
 function extractQTypes(questionAnalysis: Record<string, unknown>[]): string[] {
@@ -22,38 +47,20 @@ function extractQTypes(questionAnalysis: Record<string, unknown>[]): string[] {
   );
 }
 
-/** 让模型只输出 JSON，并容错解析 */
-async function chatJson<T>(
-  role: string,
-  system: string,
-  user: string,
-  opts: { maxTokens?: number; userId?: number } = {},
-): Promise<{ data: T; model: string }> {
-  const resolved = await resolveBinding(role, "chat", opts.userId);
-  if (!resolved) throw new Error(`角色 ${role} 没有可用的渠道绑定，请到设置中心配置`);
-  const messages: ChatMessage[] = [
-    { role: "system", content: system + "\n\n只输出合法 JSON，不要输出任何其他文字、解释或代码块标记。" },
-    { role: "user", content: user },
-  ];
-  const result = await callChat(resolved.channel, resolved.model, messages, {
-    maxTokens: opts.maxTokens ?? 8192,
-    reasoningEffort: resolved.reasoningEffort,
-  });
-  const text = result.content.trim().replace(/^```(?:json)?|```$/g, "").trim();
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start === -1 || end === -1) {
-    throw new Error(`模型未返回 JSON（原始输出前200字）：${text.slice(0, 200) || "（空）"}`);
-  }
-  try {
-    return { data: JSON.parse(text.slice(start, end + 1)) as T, model: result.model };
-  } catch {
-    throw new Error(`模型返回的 JSON 无法解析（片段）：${text.slice(start, start + 200)}`);
-  }
-}
+/** 任务心跳门槛：updatedAt 10 分钟内有更新才视为活任务（静止=僵尸，执行器已死） */
+const HEARTBEAT_MS = 10 * 60 * 1000;
+const isAlive = (job: { status: string; updatedAt: Date }) =>
+  job.status === "running" && Date.now() - job.updatedAt.getTime() < HEARTBEAT_MS;
 
-async function promptOf(role: string, fallback: string, userId?: number): Promise<string> {
-  return (await getActivePrompt(role, userId)) ?? fallback;
+/** 轻量限速：每用户每类 LLM 入口 20 次/分钟（内存滑动窗口；解析流水线一次只占 1 次） */
+const rateBuckets = new Map<string, number[]>();
+function rateLimit(userId: number, bucket: string, max = 20) {
+  const key = `${userId}:${bucket}`;
+  const now = Date.now();
+  const arr = (rateBuckets.get(key) ?? []).filter((t) => now - t < 60_000);
+  if (arr.length >= max) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "操作太频繁，请稍候再试" });
+  arr.push(now);
+  rateBuckets.set(key, arr);
 }
 
 
@@ -117,6 +124,7 @@ export const agentRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      rateLimit(ctx.user.id, "pipeline", 10);
       const running = await db.query.pipelineJobs.findFirst({
         where: and(
           eq(pipelineJobs.userId, ctx.user.id),
@@ -125,7 +133,14 @@ export const agentRouter = createRouter({
           eq(pipelineJobs.status, "running"),
         ),
       });
-      if (running) return { jobId: running.id, reused: true };
+      // 心跳门槛：仅活任务可复用；僵尸（重启残留/卡死）就地标记 error，绝不再返回给前端
+      if (running && isAlive(running)) return { jobId: running.id, reused: true };
+      if (running) {
+        await db
+          .update(pipelineJobs)
+          .set({ status: "error", errorMsg: "任务心跳超时（可能服务重启或上游卡死），已自动终止，可重试续跑" })
+          .where(eq(pipelineJobs.id, running.id));
+      }
       const [{ id }] = await db
         .insert(pipelineJobs)
         .values({
@@ -242,10 +257,11 @@ export const agentRouter = createRouter({
     if (job.userId !== ctx.user.id && ctx.user.role !== "admin") {
       throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该任务" });
     }
-    if (job.status === "running") return { ok: true, already: true };
-    // 失败的阶段重置为 pending，payload 中已有产物会被执行器跳过
+    // 活任务防双跑；僵尸任务（心跳静止）允许重试接管，不再堵死
+    if (isAlive(job)) return { ok: true, already: true };
+    // 失败/卡住的阶段重置为 pending，payload 中已有产物会被执行器跳过
     const stages = job.stages.map((s) =>
-      s.status === "error" ? { ...s, status: "pending" as const, error: undefined } : s,
+      s.status === "error" || s.status === "running" ? { ...s, status: "pending" as const, error: undefined } : s,
     );
     await db
       .update(pipelineJobs)
@@ -256,7 +272,7 @@ export const agentRouter = createRouter({
   }),
 
   /** A1 结构分析 */
-  analyzeStructure: publicQuery
+  analyzeStructure: privateQuery
     .input(z.object({ passageId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const { passage } = await loadPassage(input.passageId);
@@ -274,7 +290,7 @@ export const agentRouter = createRouter({
     }),
 
   /** A2 审题（一次审全部题） */
-  analyzeQuestions: publicQuery
+  analyzeQuestions: privateQuery
     .input(z.object({ passageId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const { passage, questions: qs } = await loadPassage(input.passageId);
@@ -295,7 +311,7 @@ export const agentRouter = createRouter({
     }),
 
   /** A3 定位 */
-  locate: publicQuery
+  locate: privateQuery
     .input(z.object({ passageId: z.number(), questionAnalysis: z.array(z.record(z.string(), z.unknown())) }))
     .mutation(async ({ ctx, input }) => {
       const { passage } = await loadPassage(input.passageId);
@@ -313,7 +329,7 @@ export const agentRouter = createRouter({
     }),
 
   /** A4 解题 + A5 校验（打回最多重跑 2 次） */
-  solve: publicQuery
+  solve: privateQuery
     .input(
       z.object({
         passageId: z.number(),
@@ -372,13 +388,14 @@ export const agentRouter = createRouter({
         fixNote = `\n\n校验官打回意见（请修正后重新解题）：\n${JSON.stringify(reviewData.issues ?? [])}`;
       }
 
-      // 用户答案对错判定
+      // 用户答案对错判定：官方答案为唯一基准，AI 答案仅作降级
       const verdicts: Record<string, boolean> = {};
       if (input.userAnswers && solveData) {
         for (const item of solveData.items as { qNo: number; answer: string }[]) {
           const q = qs.find((x) => x.qNo === item.qNo);
           if (q && input.userAnswers[String(q.id)]) {
-            verdicts[String(q.id)] = input.userAnswers[String(q.id)] === item.answer;
+            const official = officialOf(q.answer, item.answer);
+            if (official) verdicts[String(q.id)] = input.userAnswers[String(q.id)] === official;
           }
         }
       }
@@ -392,15 +409,15 @@ export const agentRouter = createRouter({
       };
     }),
 
-  /** 保存解析产物 + 做题记录（含错题自动入册；skipAnalysis=任务流已归档时跳过） */
-  saveResult: publicQuery
+  /** 保存解析产物 + 做题记录（含错题自动入册；skipAnalysis=任务流已归档时跳过）。
+   *  安全：userId 只从 session 取（客户端传的一律忽略），根除 IDOR。 */
+  saveResult: privateQuery
     .input(
       z.object({
         kind: z.enum(["exam", "generated"]).default("exam"),
         passageId: z.number(),
         payload: z.record(z.string(), z.unknown()),
         modelUsed: z.string(),
-        userId: z.number().optional(),
         answers: z.record(z.string(), z.string()).optional(),
         verdicts: z.record(z.string(), z.boolean()).optional(),
         solvedItems: z
@@ -410,8 +427,9 @@ export const agentRouter = createRouter({
         skipAnalysis: z.boolean().default(false),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      const uid = ctx.user.id;
       if (!input.skipAnalysis) {
         await db.insert(analyses).values({
           source: input.kind,
@@ -422,29 +440,29 @@ export const agentRouter = createRouter({
       }
       if (input.answers) {
         await db.insert(practiceRecords).values({
-          userId: input.userId ?? null,
+          userId: uid,
           source: input.kind,
           passageId: input.passageId,
           answers: input.answers,
           verdicts: input.verdicts ?? null,
           durationSec: input.durationSec ?? null,
         });
-        // 错题自动入册（同一用户同一题只留最新一条；真题/生成题通用）
-        if (input.userId && input.verdicts) {
+        // 错题自动入册（同一用户同一题只留最新一条；真题/生成题通用；正确答案官方优先）
+        if (input.verdicts) {
           const content = await loadContent(input.kind, input.passageId);
           for (const q of content.questions) {
             const mine = input.answers[q.key];
             const ok = input.verdicts[q.key];
             if (!mine || ok !== false) continue;
             const solved = input.solvedItems?.find((s) => s.qNo === q.qNo);
-            const correctAnswer = solved?.answer ?? q.answer ?? "";
+            const correctAnswer = officialOf(q.answer, solved?.answer);
             if (!correctAnswer) continue;
             const existing = await db.query.wrongItems.findFirst({
               where: (t, { and, eq: e, isNull }) =>
                 input.kind === "exam"
-                  ? and(e(t.userId, input.userId!), e(t.source, "exam"), e(t.questionId, Number(q.key)))
+                  ? and(e(t.userId, uid), e(t.source, "exam"), e(t.questionId, Number(q.key)))
                   : and(
-                      e(t.userId, input.userId!),
+                      e(t.userId, uid),
                       e(t.source, "generated"),
                       e(t.refId, input.passageId),
                       e(t.qNo, q.qNo),
@@ -458,7 +476,7 @@ export const agentRouter = createRouter({
                 .where(eq(wrongItems.id, existing.id));
             } else {
               await db.insert(wrongItems).values({
-                userId: input.userId,
+                userId: uid,
                 source: input.kind,
                 refId: input.passageId,
                 questionId: input.kind === "exam" ? Number(q.key) : null,
@@ -488,12 +506,15 @@ export const agentRouter = createRouter({
         .orderBy(desc(analyses.createdAt));
     }),
 
-  /** 学习统计（仪表盘 + 统计页四图） */
-  stats: publicQuery.input(z.object({ userId: z.number().optional() }).optional()).query(async ({ input }) => {
+  /** 学习统计（仪表盘 + 统计页四图）。SQL 下推：只取本人记录，不再全表加载 */
+  stats: privateQuery.query(async ({ ctx }) => {
     const db = getDb();
-    const userId = input?.userId;
-    const all = await db.select().from(practiceRecords).orderBy(desc(practiceRecords.createdAt));
-    const records = userId ? all.filter((r) => r.userId === userId) : all;
+    const userId = ctx.user.id;
+    const records = await db
+      .select()
+      .from(practiceRecords)
+      .where(eq(practiceRecords.userId, userId))
+      .orderBy(desc(practiceRecords.createdAt));
     const examRecords = records.filter((r) => r.source === "exam");
     const allPassages = await db.select().from(passages);
     const doneSet = new Set(examRecords.map((r) => r.passageId));
@@ -587,9 +608,7 @@ export const agentRouter = createRouter({
       }));
 
     // 错题掌握情况
-    const wrongs = userId
-      ? await db.select().from(wrongItems).where(eq(wrongItems.userId, userId))
-      : [];
+    const wrongs = await db.select().from(wrongItems).where(eq(wrongItems.userId, userId));
     const wrongOpen = wrongs.filter((w) => !w.mastered).length;
 
     return {
@@ -610,28 +629,42 @@ export const agentRouter = createRouter({
     };
   }),
 
-  /** 做题记录（按篇章） */
-  recordsByPassage: publicQuery.input(z.object({ passageId: z.number() })).query(async ({ input }) => {
+  /** 做题记录（按篇章，仅本人） */
+  recordsByPassage: privateQuery.input(z.object({ passageId: z.number() })).query(async ({ ctx, input }) => {
     const db = getDb();
     return db
       .select()
       .from(practiceRecords)
-      .where(eq(practiceRecords.passageId, input.passageId))
+      .where(and(eq(practiceRecords.passageId, input.passageId), eq(practiceRecords.userId, ctx.user.id)))
       .orderBy(desc(practiceRecords.createdAt));
   }),
 
   /** A6 AI 命题 */
-  generate: publicQuery
+  generate: privateQuery
     .input(
       z.object({
         topic: z.string().min(1),
         difficulty: z.enum(["easy", "medium", "hard"]).default("medium"),
         focusTypes: z.array(z.string()).default([]),
-        userId: z.number().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const uid = ctx.user?.id;
+      const uid = ctx.user.id;
+      rateLimit(uid, "generate", 6);
+      const db = getDb();
+      // 防重复：同用户同话题同难度 1 小时内已有成题 → 直接复用，不再烧一次 LLM
+      const dupe = await db.query.generatedSets.findFirst({
+        where: and(
+          eq(generatedSets.userId, uid),
+          eq(generatedSets.topic, input.topic.trim()),
+          eq(generatedSets.difficulty, input.difficulty),
+          gt(generatedSets.createdAt, new Date(Date.now() - 3600_000)),
+        ),
+        orderBy: desc(generatedSets.id),
+      });
+      if (dupe) {
+        return { id: dupe.id, set: normalizeGenerated(dupe.payload as Record<string, unknown>), model: dupe.modelUsed, reused: true };
+      }
       const system = await promptOf("agent_generator", FALLBACK_PROMPTS.agent_generator, uid);
       const methodology = await buildMethodContext("agent_generator", input.focusTypes);
       const difficultyZh = { easy: "偏简单（词汇友好）", medium: "标准考研难度", hard: "偏难（长难句多）" }[input.difficulty];
@@ -642,26 +675,25 @@ export const agentRouter = createRouter({
         { maxTokens: 16384, userId: uid },
       );
       const data = normalizeGenerated(rawData);
-      const db = getDb();
       const [{ id }] = await db
         .insert(generatedSets)
-        .values({ topic: input.topic, difficulty: input.difficulty, payload: data, modelUsed: model, userId: input.userId ?? null })
+        .values({ topic: input.topic.trim(), difficulty: input.difficulty, payload: data, modelUsed: model, userId: uid })
         .$returningId();
-      return { id, set: data, model };
+      return { id, set: data, model, reused: false };
     }),
 
-  /** 生成题练习判分：本地即时判分 + 错题入册 */
-  generatedPractice: publicQuery
+  /** 生成题练习判分：本地即时判分 + 错题入册（去重：同题只留最新一条） */
+  generatedPractice: privateQuery
     .input(
       z.object({
         generatedId: z.number(),
-        userId: z.number().optional(),
         answers: z.record(z.string(), z.string()),
         durationSec: z.number().optional(),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      const uid = ctx.user.id;
       const set = await db.query.generatedSets.findFirst({ where: eq(generatedSets.id, input.generatedId) });
       if (!set) throw new Error("生成题不存在");
       const qs = (normalizeGenerated(set.payload as Record<string, unknown>).questions ?? []) as {
@@ -674,24 +706,41 @@ export const agentRouter = createRouter({
         const ok = mine === q.answer;
         verdicts[String(q.qNo)] = ok;
         if (ok) correctCount++;
-        // 错题入册
-        if (!ok && mine && input.userId) {
-          await db.insert(wrongItems).values({
-            userId: input.userId,
-            source: "generated",
-            refId: input.generatedId,
-            questionId: null,
-            qNo: q.qNo,
-            qType: q.qType ?? "unknown",
-            stem: q.stem,
-            options: q.options,
-            correctAnswer: q.answer,
-            myAnswer: mine,
+        // 错题入册（去重：同一用户同一题只留最新一条）
+        if (!ok && mine) {
+          const existing = await db.query.wrongItems.findFirst({
+            where: (t, { and, eq: e, isNull }) =>
+              and(
+                e(t.userId, uid),
+                e(t.source, "generated"),
+                e(t.refId, input.generatedId),
+                e(t.qNo, q.qNo),
+                isNull(t.questionId),
+              ),
           });
+          if (existing) {
+            await db
+              .update(wrongItems)
+              .set({ myAnswer: mine, correctAnswer: q.answer, mastered: false, attempts: existing.attempts + 1 })
+              .where(eq(wrongItems.id, existing.id));
+          } else {
+            await db.insert(wrongItems).values({
+              userId: uid,
+              source: "generated",
+              refId: input.generatedId,
+              questionId: null,
+              qNo: q.qNo,
+              qType: q.qType ?? "unknown",
+              stem: q.stem,
+              options: q.options,
+              correctAnswer: q.answer,
+              myAnswer: mine,
+            });
+          }
         }
       }
       await db.insert(practiceRecords).values({
-        userId: input.userId ?? null,
+        userId: uid,
         source: "generated",
         passageId: input.generatedId,
         answers: input.answers,
@@ -706,10 +755,18 @@ export const agentRouter = createRouter({
       };
     }),
 
-  /** 已生成题目列表 */
-  generatedList: publicQuery.query(async () => {
+  /** 已生成题目列表（普通用户只见自己的；管理员见全站） */
+  generatedList: privateQuery.query(async ({ ctx }) => {
     const db = getDb();
-    const rows = await db.select().from(generatedSets).orderBy(desc(generatedSets.createdAt));
+    const rows =
+      ctx.user.role === "admin"
+        ? await db.select().from(generatedSets).orderBy(desc(generatedSets.createdAt)).limit(200)
+        : await db
+            .select()
+            .from(generatedSets)
+            .where(eq(generatedSets.userId, ctx.user.id))
+            .orderBy(desc(generatedSets.createdAt))
+            .limit(200);
     return rows.map((r) => ({
       id: r.id,
       topic: r.topic,
@@ -718,8 +775,116 @@ export const agentRouter = createRouter({
       createdAt: r.createdAt,
     }));
   }),
-  generatedDetail: publicQuery.input(z.object({ id: z.number() })).query(async ({ input }) => {
+  generatedDetail: privateQuery.input(z.object({ id: z.number() })).query(async ({ ctx, input }) => {
     const db = getDb();
-    return db.query.generatedSets.findFirst({ where: eq(generatedSets.id, input.id) });
+    const row = await db.query.generatedSets.findFirst({ where: eq(generatedSets.id, input.id) });
+    if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "生成题不存在" });
+    if (row.userId !== ctx.user.id && ctx.user.role !== "admin") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "无权查看该生成题" });
+    }
+    return row;
   }),
+
+  /** 官方答案揭示：批量返回 {qNo, official, ai}（纯 SQL，无 LLM）。
+   *  仅用于交卷后对照；前端在解析完成后才调用。 */
+  revealOfficialAnswers: privateQuery
+    .input(z.object({ kind: z.enum(["exam", "generated"]).default("exam"), refId: z.number() }))
+    .query(async ({ input }) => {
+      const content = await loadContent(input.kind, input.refId);
+      return {
+        items: content.questions.map((q) => ({ qNo: q.qNo, official: q.answer ?? null })),
+      };
+    }),
+
+  /** 差异分析缓存状态批量查询 */
+  diffStatus: privateQuery
+    .input(z.object({ kind: z.enum(["exam", "generated"]).default("exam"), refId: z.number() }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const rows = await db
+        .select()
+        .from(answerDiffs)
+        .where(and(eq(answerDiffs.source, input.kind), eq(answerDiffs.passageId, input.refId)));
+      return rows;
+    }),
+
+  /** 差异分析（懒生成：缓存命中直接返回；未命中调 LLM 后入库，唯一键防重） */
+  diffAnalysis: privateQuery
+    .input(
+      z.object({
+        kind: z.enum(["exam", "generated"]).default("exam"),
+        refId: z.number(),
+        qNo: z.number(),
+        // 答案一律收窄为合法选项字母：非法输入在 schema 层 400 拒绝，不消耗 LLM
+        aiAnswer: z.enum(["A", "B", "C", "D"]),
+        officialAnswer: z.enum(["A", "B", "C", "D"]),
+        aiReasoning: z.string().max(2000).default(""),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      rateLimit(ctx.user.id, "diff", 12);
+      const cached = await db.query.answerDiffs.findFirst({
+        where: and(
+          eq(answerDiffs.source, input.kind),
+          eq(answerDiffs.passageId, input.refId),
+          eq(answerDiffs.qNo, input.qNo),
+          eq(answerDiffs.aiAnswer, input.aiAnswer),
+          eq(answerDiffs.officialAnswer, input.officialAnswer),
+        ),
+      });
+      // 缓存命中但 rootCause 为空（旧版解析缺陷遗留的坏行）→ 视为未命中，走下方重新生成并覆盖
+      if (cached && cached.rootCause) return { diff: cached, cached: true };
+      const uid = ctx.user.id;
+      const content = await loadContent(input.kind, input.refId);
+      const q = content.questions.find((x) => x.qNo === input.qNo);
+      if (!q) throw new TRPCError({ code: "NOT_FOUND", message: "题目不存在" });
+      const qText = `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`;
+      const system = (await promptOf("agent_diff", FALLBACK_PROMPTS.agent_diff, uid)) + (await buildMethodContext("agent_solver"));
+      const userMsg = `文章：\n${passageTextOf(content.paragraphs)}\n\n题目：\n${qText}\n\nAI 的答案：${input.aiAnswer}\nAI 的解题理由：${input.aiReasoning || "（未提供）"}\n官方标准答案：${input.officialAnswer}`;
+      let { data, model } = await chatJson<Record<string, unknown>>("agent_diff", system, userMsg, { maxTokens: 8192, userId: uid });
+      let rootCause = pickRootCause(data);
+      if (!rootCause) {
+        // 模型偶发漏输出/改名 rootCause：带纠正指令重试一次（仍失败则兜底 comprehend，与错因诊断口径一致）
+        const retry = await chatJson<Record<string, unknown>>(
+          "agent_diff",
+          system,
+          `${userMsg}\n\n重要：上次输出缺少合法的 rootCause 字段。rootCause 必填，且只能是 locate/comprehend/overinfer/detail/mistype/vocab 六选一的英文标识。`,
+          { maxTokens: 8192, userId: uid },
+        );
+        const rc2 = pickRootCause(retry.data);
+        if (rc2) {
+          data = retry.data;
+          model = retry.model;
+          rootCause = rc2;
+        } else {
+          rootCause = "comprehend";
+        }
+      }
+      const values = {
+        source: input.kind,
+        passageId: input.refId,
+        qNo: input.qNo,
+        aiAnswer: input.aiAnswer,
+        officialAnswer: input.officialAnswer,
+        rootCause,
+        aiReasoning: String(data.aiReasoning ?? ""),
+        officialLogic: String(data.officialLogic ?? ""),
+        userTakeaway: String(data.userTakeaway ?? ""),
+        modelUsed: model,
+      };
+      await db.insert(answerDiffs).values(values).onDuplicateKeyUpdate({
+        set: { rootCause: values.rootCause, aiReasoning: values.aiReasoning, officialLogic: values.officialLogic, userTakeaway: values.userTakeaway, modelUsed: model },
+      });
+      const row = await db.query.answerDiffs.findFirst({
+        where: and(
+          eq(answerDiffs.source, input.kind),
+          eq(answerDiffs.passageId, input.refId),
+          eq(answerDiffs.qNo, input.qNo),
+          eq(answerDiffs.aiAnswer, input.aiAnswer),
+          eq(answerDiffs.officialAnswer, input.officialAnswer),
+        ),
+      });
+      return { diff: row, cached: false };
+    }),
 });

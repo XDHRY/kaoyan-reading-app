@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { safeStorage } from "@/lib/safeStorage";
 
 export type FontScale = "standard" | "large" | "xlarge";
 
@@ -17,13 +18,13 @@ const Ctx = createContext<FsCtx | null>(null);
 
 export function FontSizeProvider({ children }: { children: ReactNode }) {
   const [scale, setScaleState] = useState<FontScale>(() => {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = safeStorage.get(STORAGE_KEY);
     return raw === "large" || raw === "xlarge" ? raw : "standard";
   });
 
   useEffect(() => {
     document.documentElement.dataset.fontscale = scale;
-    localStorage.setItem(STORAGE_KEY, scale);
+    safeStorage.set(STORAGE_KEY, scale);
   }, [scale]);
 
   const setScale = (s: FontScale) => setScaleState(s);

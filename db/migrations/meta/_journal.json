@@ -8,6 +8,13 @@
       "when": 1785454547372,
       "tag": "0000_tricky_omega_red",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1785686396008,
+      "tag": "0001_quick_nemesis",
+      "breakpoints": true
     }
   ]
 }

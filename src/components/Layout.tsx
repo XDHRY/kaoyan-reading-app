@@ -5,18 +5,31 @@ import { ModelManager } from "@/components/ModelManager";
 import { useUser } from "@/hooks/useUser";
 import { useFontSize } from "@/hooks/useFontSize";
 import { AnalysisPrefProvider } from "@/components/analysis/CollapsibleAnalysis";
+import { recallGate } from "@/components/ProfileGate";
+import { useGlobalShortcuts, useImmersiveState, setImmersive } from "@/hooks/useShortcuts";
 
 const NAV = [
   { to: "/", label: "仪表盘", end: true },
   { to: "/sop", label: "SOP 图谱" },
   { to: "/library", label: "真题库" },
   { to: "/wrong", label: "错题本" },
+  { to: "/insight", label: "顿悟室" },
   { to: "/vocab", label: "生词本" },
+  { to: "/essay", label: "作文工坊" },
   { to: "/stats", label: "统计" },
   { to: "/history", label: "档案" },
   { to: "/generate", label: "AI 出题" },
   { to: "/guide", label: "指南" },
   { to: "/settings", label: "设置" },
+];
+
+/** 移动端底栏五席：最高频去处 */
+const MOBILE_TABS = [
+  { to: "/", label: "首页", glyph: "⌂", end: true },
+  { to: "/library", label: "真题", glyph: "卷", end: false },
+  { to: "/wrong", label: "错题", glyph: "改", end: false },
+  { to: "/insight", label: "顿悟", glyph: "悟", end: false },
+  { to: "/essay", label: "作文", glyph: "文", end: false },
 ];
 
 function UserBadge() {
@@ -74,9 +87,15 @@ function UserBadge() {
 export function Layout({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const [modelOpen, setModelOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const immersive = useImmersiveState();
+  useGlobalShortcuts(() => setHelpOpen(true));
   const { label: fsLabel, cycle } = useFontSize();
   const { user } = useUser();
   const navItems = user?.role === "admin" ? [...NAV, { to: "/admin", label: "管理" }] : NAV;
+
+  useEffect(() => setMoreOpen(false), [pathname]);
 
   useEffect(() => {
     document.body.classList.add("paper-grain");
@@ -106,9 +125,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 to={n.to}
                 end={n.end}
                 className={({ isActive }) =>
-                  `px-2.5 py-1.5 text-[15px] whitespace-nowrap rounded-[2px] transition-colors ${
+                  `brush-link px-2.5 py-1.5 text-[15px] whitespace-nowrap rounded-[2px] transition-colors ${
                     isActive
-                      ? "text-[var(--vermilion)] font-bold border-b-2 border-[var(--vermilion)]"
+                      ? "brush-active text-[var(--vermilion)] font-bold"
                       : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                   }`
                 }
@@ -132,7 +151,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
           >
             模型
           </button>
-          <UserBadge />
+          {user ? <UserBadge /> : (
+            <button
+              onClick={() => { recallGate(); window.location.reload(); }}
+              className="shrink-0 border-2 border-[var(--vermilion)] text-[var(--vermilion)] rounded-[2px] px-3.5 py-1 text-[14px] font-bold hover:bg-[var(--vermilion)]/5"
+            >
+              签到
+            </button>
+          )}
         </div>
       </header>
 
@@ -140,7 +166,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <AnalysisPrefProvider>{children}</AnalysisPrefProvider>
       </main>
 
-      <footer className="hairline-b border-t border-[var(--line)] mt-16">
+      <footer className="hairline-b border-t border-[var(--line)] mt-16 mb-16 md:mb-0">
         <div className="max-w-[1400px] mx-auto px-4 md:px-8 py-8 flex flex-wrap items-center justify-between gap-4">
           <div>
             <span className="meta-label">KAOYAN READING · SOP COACH</span>
@@ -151,6 +177,98 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <Seal size={64} seed="footer" text="纸上功夫·慎思笃行" center="悟" />
         </div>
       </footer>
+
+      {/* 移动端底部 TabBar（核心五席 + 更多抽屉） */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[var(--paper)]/97 backdrop-blur-sm border-t-2 border-[var(--ink)] safe-bottom">
+        <div className="grid grid-cols-6 text-center">
+          {MOBILE_TABS.map((t) => (
+            <NavLink
+              key={t.to}
+              to={t.to}
+              end={t.end}
+              className={({ isActive }) =>
+                `py-2 text-[11px] leading-tight ${isActive ? "text-[var(--vermilion)] font-bold" : "text-[var(--ink-3)]"}`
+              }
+            >
+              <span className="block text-[16px]">{t.glyph}</span>
+              {t.label}
+            </NavLink>
+          ))}
+          <button
+            onClick={() => setMoreOpen(true)}
+            className="py-2 text-[11px] leading-tight text-[var(--ink-3)]"
+          >
+            <span className="block text-[16px]">☰</span>
+            更多
+          </button>
+        </div>
+      </nav>
+
+      {/* 移动端「更多」全量导航抽屉 */}
+      {moreOpen && (
+        <div className="md:hidden fixed inset-0 z-[60] bg-[var(--ink)]/40" onClick={(e) => e.target === e.currentTarget && setMoreOpen(false)}>
+          <div className="absolute bottom-0 inset-x-0 bg-[var(--paper)] border-t-2 border-[var(--ink)] safe-bottom p-4">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-bold text-[15px]">全部去处</span>
+              <button onClick={() => setMoreOpen(false)} className="text-[22px] leading-none px-2">×</button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {navItems.map((n) => (
+                <NavLink
+                  key={n.to}
+                  to={n.to}
+                  end={n.end}
+                  onClick={() => setMoreOpen(false)}
+                  className={({ isActive }) =>
+                    `border rounded-[2px] py-2.5 text-center text-[13.5px] ${isActive ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)] text-[var(--ink-2)]"}`
+                  }
+                >
+                  {n.label}
+                </NavLink>
+              ))}
+              <NavLink to="/me" onClick={() => setMoreOpen(false)} className="border border-[var(--line)] rounded-[2px] py-2.5 text-center text-[13.5px] text-[var(--ink-2)]">
+                个人中心
+              </NavLink>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 沉浸模式退出浮标 */}
+      {immersive && (
+        <button
+          onClick={() => setImmersive(false)}
+          className="fixed bottom-5 right-5 z-[80] px-4 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[13px] font-bold safe-bottom"
+          title="退出沉浸模式（Esc）"
+        >
+          退出沉浸 ⏏
+        </button>
+      )}
+
+      {/* 快捷键速查 */}
+      {helpOpen && (
+        <div className="ink-modal-mask" onClick={(e) => e.target === e.currentTarget && setHelpOpen(false)}>
+          <div className="ink-modal p-6 max-w-[420px]">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-[18px] font-bold">快捷键</h2>
+              <button onClick={() => setHelpOpen(false)} className="text-[22px] leading-none px-1">×</button>
+            </div>
+            <div className="space-y-2 text-[13.5px]">
+              {[
+                ["i", "沉浸模式开关（隐去顶栏底栏，专注正文）"],
+                ["Esc", "退出沉浸模式"],
+                ["?", "打开本速查"],
+              ].map(([k, d]) => (
+                <p key={k} className="flex items-center gap-3">
+                  <kbd className="px-2 py-0.5 border border-[var(--ink-2)] rounded-[2px] font-bold text-[12.5px] min-w-[34px] text-center shadow-[2px_2px_0_rgba(16,16,16,0.6)]">{k}</kbd>
+                  <span className="text-[var(--ink-2)]">{d}</span>
+                </p>
+              ))}
+            </div>
+            <p className="text-[12px] text-[var(--ink-3)] mt-4 border-t border-[var(--line)] pt-3">在输入框中按键不会触发快捷键。</p>
+          </div>
+        </div>
+      )}
 
       {/* 全局模型管理弹窗 */}
       {modelOpen && (

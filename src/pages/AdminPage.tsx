@@ -20,7 +20,10 @@ export default function AdminPage() {
   const { user, ready } = useUser();
   const [tab, setTab] = useState<Tab>("overview");
 
-  if (ready && user?.role !== "admin") {
+  if (!ready) {
+    return <div className="py-20 text-center text-[14px] text-[var(--ink-3)]">核验身份中…</div>;
+  }
+  if (user?.role !== "admin") {
     return (
       <PaperCard className="max-w-[560px] mx-auto p-12 text-center">
         <Seal size={72} seed="admin-deny" center="禁" />

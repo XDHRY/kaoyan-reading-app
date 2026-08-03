@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { eq, and, asc, desc, isNull } from "drizzle-orm";
-import { createRouter, publicQuery } from "./middleware";
+import { createRouter, publicQuery, privateQuery } from "./middleware";
+import { TRPCError } from "@trpc/server";
 import { getDb } from "./queries/connection";
 import { knowledgeCards, passages, questions, prompts } from "@db/schema";
 
@@ -60,11 +61,11 @@ export const passageRouter = createRouter({
 });
 
 export const promptRouter = createRouter({
-  list: publicQuery.query(async () => {
+  list: privateQuery.query(async () => {
     const db = getDb();
     return db.select().from(prompts).orderBy(asc(prompts.agentRole), desc(prompts.version));
   }),
-  save: publicQuery
+  save: privateQuery
     .input(
       z.object({
         agentRole: z.string(),
@@ -75,8 +76,11 @@ export const promptRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const userId = input.personal ? (ctx.user?.id ?? null) : null;
-      if (input.personal && !userId) throw new Error("请先登录再保存个人提示词");
+      // 全站预设仅管理员可改；个人版本任何登录用户可存
+      if (!input.personal && ctx.user.role !== "admin") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "全站提示词仅管理员可修改" });
+      }
+      const userId = input.personal ? ctx.user.id : null;
       const scope = userId
         ? and(eq(prompts.agentRole, input.agentRole), eq(prompts.userId, userId), eq(prompts.isActive, true))
         : and(eq(prompts.agentRole, input.agentRole), isNull(prompts.userId), eq(prompts.isActive, true));

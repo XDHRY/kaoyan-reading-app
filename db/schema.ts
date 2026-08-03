@@ -10,6 +10,7 @@ import {
   boolean,
   json,
   uniqueIndex,
+  index,
 } from "drizzle-orm/mysql-core";
 
 /** 用户（昵称 + 密码 + 密保找回） */
@@ -23,6 +24,8 @@ export const users = mysqlTable("users", {
   recoveryQuestion: varchar("recovery_question", { length: 128 }).notNull().default(""),
   /** 密保答案哈希 */
   recoveryHash: varchar("recovery_hash", { length: 128 }).notNull().default(""),
+  /** 密保专用盐（与密码 salt 解耦：改密码不再使密保失效；空=沿用旧 salt 的存量行） */
+  recoverySalt: varchar("recovery_salt", { length: 64 }).notNull().default(""),
   /** 头像字（一个汉字，默认昵称首字） */
   avatarChar: varchar("avatar_char", { length: 4 }).notNull().default(""),
   /** 角色：admin 拥有最高权限 */
@@ -60,17 +63,21 @@ export const pipelineJobs = mysqlTable("pipeline_jobs", {
   errorMsg: varchar("error_msg", { length: 512 }).notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
-});
+}, (t) => [index("idx_jobs_user_content").on(t.userId, t.kind, t.refId, t.status)]);
 export type PipelineJob = typeof pipelineJobs.$inferSelect;
 
 /** 会话（30 天有效） */
-export const sessions = mysqlTable("sessions", {
-  id: serial("id").primaryKey(),
-  token: varchar("token", { length: 80 }).notNull().unique(),
-  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
-  expiresAt: timestamp("expires_at").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const sessions = mysqlTable(
+  "sessions",
+  {
+    id: serial("id").primaryKey(),
+    token: varchar("token", { length: 80 }).notNull().unique(),
+    userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("idx_sessions_expires").on(t.expiresAt), index("idx_sessions_user").on(t.userId)],
+);
 export type Session = typeof sessions.$inferSelect;
 
 /** 方法论条款库（笔记正文结构化，驱动 Agent 的知识引擎） */
@@ -232,7 +239,7 @@ export const practiceRecords = mysqlTable("practice_records", {
   verdicts: json("verdicts").$type<Record<string, boolean>>(),
   durationSec: int("duration_sec"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (t) => [index("idx_records_user").on(t.userId)]);
 export type PracticeRecord = typeof practiceRecords.$inferSelect;
 
 /** AI 解析产物（实时生成后入库，可复看） */
@@ -277,9 +284,20 @@ export const wrongItems = mysqlTable("wrong_items", {
   myAnswer: varchar("my_answer", { length: 1 }).notNull(),
   mastered: boolean("mastered").notNull().default(false),
   attempts: int("attempts").notNull().default(0),
+  /** 错因六分法：locate/comprehend/overinfer/detail/mistype/vocab，空=未诊断 */
+  errorType: varchar("error_type", { length: 24 }).notNull().default(""),
+  /** 是否已生成 AI 诊断书 */
+  hasAnalysis: boolean("has_analysis").notNull().default(false),
+  /** 感悟状态：none/attention/understood */
+  insightStatus: varchar("insight_status", { length: 16 }).notNull().default("none"),
+  /** 艾宾浩斯复习阶段 0-5（对应 [1,2,4,7,15,30] 天） */
+  reviewStage: int("review_stage").notNull().default(0),
+  reviewCount: int("review_count").notNull().default(0),
+  nextReviewAt: timestamp("next_review_at"),
+  lastReviewedAt: timestamp("last_reviewed_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
-});
+}, (t) => [index("idx_wrong_user").on(t.userId)]);
 export type WrongItem = typeof wrongItems.$inferSelect;
 
 /** 生词本（阅读原文点词收入） */
@@ -303,3 +321,109 @@ export const vocabItems = mysqlTable(
   (t) => [uniqueIndex("uq_vocab_user_word").on(t.userId, t.word)],
 );
 export type VocabItem = typeof vocabItems.$inferSelect;
+
+/** AI 答案 vs 官方答案差异分析（懒生成，唯一键缓存） */
+export const answerDiffs = mysqlTable(
+  "answer_diffs",
+  {
+    id: serial("id").primaryKey(),
+    source: mysqlEnum("source", ["exam", "generated"]).notNull().default("exam"),
+    passageId: bigint("passage_id", { mode: "number", unsigned: true }).notNull(),
+    qNo: int("q_no").notNull(),
+    aiAnswer: varchar("ai_answer", { length: 1 }).notNull(),
+    officialAnswer: varchar("official_answer", { length: 1 }).notNull(),
+    /** 根源六分类：locate/comprehend/overinfer/detail/mistype/vocab */
+    rootCause: varchar("root_cause", { length: 32 }).notNull().default(""),
+    aiReasoning: text("ai_reasoning"),
+    officialLogic: text("official_logic"),
+    userTakeaway: text("user_takeaway"),
+    modelUsed: varchar("model_used", { length: 128 }).notNull().default(""),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_diff").on(t.source, t.passageId, t.qNo, t.aiAnswer, t.officialAnswer)],
+);
+export type AnswerDiff = typeof answerDiffs.$inferSelect;
+
+/** 错题 AI 诊断书（1:1 wrongId） */
+export const wrongItemAnalyses = mysqlTable("wrong_item_analyses", {
+  id: serial("id").primaryKey(),
+  wrongId: bigint("wrong_id", { mode: "number", unsigned: true }).notNull().unique(),
+  errorType: varchar("error_type", { length: 24 }).notNull().default(""),
+  rootCause: text("root_cause"),
+  distractorPull: text("distractor_pull"),
+  knowledgeGap: text("knowledge_gap"),
+  methodRefs: json("method_refs").$type<{ clauseId: string; title: string; applied: string }[]>(),
+  suggestion: text("suggestion"),
+  modelUsed: varchar("model_used", { length: 128 }).notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export type WrongItemAnalysis = typeof wrongItemAnalyses.$inferSelect;
+
+/** 错题感悟笔记（1:N wrongId；wrongId 空=按错误类型的通用感悟） */
+export const wrongInsights = mysqlTable("wrong_insights", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  wrongId: bigint("wrong_id", { mode: "number", unsigned: true }),
+  errorType: varchar("error_type", { length: 24 }).notNull().default(""),
+  content: text("content").notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("attention"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
+}, (t) => [index("idx_insights_user").on(t.userId)]);
+export type WrongInsight = typeof wrongInsights.$inferSelect;
+
+/** AI 备考建议缓存（每用户 1 条） */
+export const wrongRecommendations = mysqlTable("wrong_recommendations", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull().unique(),
+  headline: varchar("headline", { length: 128 }).notNull().default(""),
+  advice: text("advice"),
+  focusTypes: json("focus_types").$type<string[]>().notNull(),
+  modelUsed: varchar("model_used", { length: 128 }).notNull().default(""),
+  updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
+});
+export type WrongRecommendation = typeof wrongRecommendations.$inferSelect;
+
+/** 作文（正式成稿 + AI 批改结果） */
+export const essays = mysqlTable("essays", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  title: varchar("title", { length: 128 }).notNull().default(""),
+  /** 小作文：letter/notice/memo；大作文：picture/chart */
+  essayType: varchar("essay_type", { length: 24 }).notNull().default("picture"),
+  prompt: text("prompt").notNull(),
+  // TiDB 兼容：TEXT 列不允许 DEFAULT，默认空串由写入方保证（essayRouter 全部显式给值）
+  content: text("content").notNull(),
+  review: json("review").$type<Record<string, unknown>>(),
+  score: int("score"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
+}, (t) => [index("idx_essays_user").on(t.userId)]);
+export type Essay = typeof essays.$inferSelect;
+
+/** 引导式写作会话（交互式状态机，state JSON 存完整进度） */
+export const essayDrafts = mysqlTable("essay_drafts", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  title: varchar("title", { length: 128 }).notNull().default(""),
+  essayType: varchar("essay_type", { length: 24 }).notNull().default("picture"),
+  prompt: text("prompt").notNull(),
+  /** 状态机：{step, outline, paragraphs[], currentPara, useMaterials} */
+  state: json("state").$type<Record<string, unknown>>().notNull(),
+  essayId: bigint("essay_id", { mode: "number", unsigned: true }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
+}, (t) => [index("idx_drafts_user").on(t.userId)]);
+export type EssayDraft = typeof essayDrafts.$inferSelect;
+
+/** 用户素材库（模板/好句/笔记/范文/词汇） */
+export const userMaterials = mysqlTable("user_materials", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  kind: varchar("kind", { length: 24 }).notNull().default("note"),
+  title: varchar("title", { length: 128 }).notNull().default(""),
+  content: text("content").notNull(),
+  usedCount: int("used_count").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("idx_materials_user").on(t.userId)]);
+export type UserMaterial = typeof userMaterials.$inferSelect;

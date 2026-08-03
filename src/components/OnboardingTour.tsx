@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { useUser } from "@/hooks/useUser";
 import { Seal } from "@/components/ink/Seal";
+import { safeStorage } from "@/lib/safeStorage";
 
 const STEPS = [
   {
@@ -43,7 +44,7 @@ export function OnboardingTour() {
   const [step, setStep] = useState(-1);
 
   useEffect(() => {
-    if (ready && user && !localStorage.getItem(KEY)) {
+    if (ready && user && !safeStorage.get(KEY)) {
       setStep(0);
     }
   }, [ready, user]);
@@ -51,7 +52,7 @@ export function OnboardingTour() {
   if (step < 0) return null;
 
   const finish = () => {
-    localStorage.setItem(KEY, "1");
+    safeStorage.set(KEY, "1");
     setStep(-1);
   };
 
