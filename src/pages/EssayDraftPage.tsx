@@ -50,18 +50,35 @@ export default function EssayDraftPage() {
   const { draftId } = useParams();
   const id = Number(draftId);
   const utils = trpc.useUtils();
-  const { data, isLoading, isError } = trpc.essay.draftStatus.useQuery({ draftId: id }, { enabled: Number.isFinite(id) });
+  const generateAll = trpc.essay.generateAll.useMutation({ onSuccess: () => void utils.essay.draftStatus.invalidate() });
+  // 一气呵成写作中每 4 秒轮询：段落随写随现，中途回来看进度也在
+  const { data, isLoading, isError } = trpc.essay.draftStatus.useQuery(
+    { draftId: id },
+    { enabled: Number.isFinite(id), refetchInterval: generateAll.isPending ? 4000 : false },
+  );
   const state = (data?.state ?? null) as DraftState | null;
 
   const confirmOutline = trpc.essay.confirmOutline.useMutation({ onSuccess: () => void utils.essay.draftStatus.invalidate() });
   const reviseOutline = trpc.essay.reviseOutline.useMutation({ onSuccess: () => { void utils.essay.draftStatus.invalidate(); setOutlineNote(""); } });
-  const generateParagraph = trpc.essay.generateParagraph.useMutation();
-  const generateAll = trpc.essay.generateAll.useMutation({ onSuccess: () => void utils.essay.draftStatus.invalidate() });
-  const reviseParagraph = trpc.essay.reviseParagraph.useMutation({ onSuccess: () => { void utils.essay.draftStatus.invalidate(); setParaNote(""); } });
+  const generateParagraph = trpc.essay.generateParagraph.useMutation({
+    onSuccess: (d) => { void utils.essay.draftStatus.invalidate(); if (d?.paragraph) setEdited(d.paragraph); },
+  });
+  const reviseParagraph = trpc.essay.reviseParagraph.useMutation({
+    onSuccess: (d) => {
+      void utils.essay.draftStatus.invalidate();
+      setParaNote("");
+      // 进化后的新段落必须立刻覆盖编辑框——query 失效重取不会改变 paragraphs.length，旧文本会赖在框里
+      if (d?.paragraph) {
+        if (d.paraNo === state?.currentPara) setEdited(d.paragraph);
+        if (d.paraNo === editPara) setEditText(d.paragraph);
+      }
+    },
+  });
   const confirmParagraph = trpc.essay.confirmParagraph.useMutation({ onSuccess: () => void utils.essay.draftStatus.invalidate() });
   const finishDraft = trpc.essay.finishDraft.useMutation({ onSuccess: () => { void utils.essay.draftStatus.invalidate(); void utils.essay.list.invalidate(); void utils.essay.draftList.invalidate(); } });
 
   const [edited, setEdited] = useState("");
+  const [pendingSince, setPendingSince] = useState<number | null>(null);
   const [writingSelf, setWritingSelf] = useState(false);
   const [outlineNote, setOutlineNote] = useState("");
   const [paraNote, setParaNote] = useState("");
@@ -76,6 +93,19 @@ export default function EssayDraftPage() {
     }
   }, [state?.currentPara, state?.step, state?.paragraphs?.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // LLM 调用挂起计时：超过 45 秒给用户一个诚实的说明（上游偶发审计会自动退避重试）
+  const anyPending = generateParagraph.isPending || reviseParagraph.isPending || generateAll.isPending || confirmOutline.isPending || reviseOutline.isPending;
+  useEffect(() => {
+    if (anyPending && pendingSince == null) setPendingSince(Date.now());
+    if (!anyPending && pendingSince != null) setPendingSince(null);
+  }, [anyPending, pendingSince]);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (pendingSince == null) return;
+    const t = setInterval(() => tick((x) => x + 1), 5000);
+    return () => clearInterval(t);
+  }, [pendingSince]);
+
   if (isLoading) return <div className="py-20 text-center text-[14px] text-[var(--ink-3)]">载入写作会话…</div>;
   if (isError || !data || !state) {
     return (
@@ -88,7 +118,17 @@ export default function EssayDraftPage() {
 
   const curOutline = state.outline[state.currentPara - 1];
   const curHighlight = state.highlights[state.currentPara - 1];
-  const allWritten = state.step === "drafting" && state.paragraphs.filter(Boolean).length >= state.outline.length;
+  // 收稿闸门以「定稿进度」为准而不是「草稿是否已生成」：AI 起草完末段后必须先经过人的编辑/定稿，
+  // 否则起草末段会直接跳过人的参与跳到收稿页（一气呵成 generateAll 会把 currentPara 推过末段，不受影响）
+  const allWritten = state.step === "drafting" && state.currentPara > state.outline.length;
+  const autoRunning = generateAll.isPending;
+  const slowPending = pendingSince != null && Date.now() - pendingSince > 45000;
+
+  /** 一气呵成是独立路径：确认提纲后直接 AI 走完全文，不再需要第二次点击 */
+  const onConfirmOutline = async () => {
+    await confirmOutline.mutateAsync({ draftId: id });
+    if (state.mode === "auto") generateAll.mutate({ draftId: id });
+  };
 
   return (
     <div>
@@ -162,11 +202,11 @@ export default function EssayDraftPage() {
             )}
           </div>
           <button
-            onClick={() => confirmOutline.mutate({ draftId: id })}
+            onClick={() => void onConfirmOutline()}
             disabled={confirmOutline.isPending}
             className="px-6 py-2.5 text-[14px] font-bold bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
           >
-            {state.mode === "auto" ? "提纲无碍，AI 一气呵成 →" : "提纲无碍，写第一段 →"}
+            {confirmOutline.isPending ? "确认提纲中…" : state.mode === "auto" ? "提纲无碍，AI 一气呵成 →" : "提纲无碍，写第一段 →"}
           </button>
         </PaperCard>
       )}
@@ -186,15 +226,19 @@ export default function EssayDraftPage() {
               <div className="border border-[var(--vermilion)]/40 bg-[var(--vermilion)]/5 rounded-[2px] p-4 flex items-center gap-3 flex-wrap">
                 <div className="flex-1 min-w-48">
                   <p className="text-[13.5px] font-bold text-[var(--vermilion)]">一气呵成模式</p>
-                  <p className="text-[12px] text-[var(--ink-3)] mt-0.5 leading-relaxed">AI 一次写完剩余全部段落；写完可逐段留意见进化。下方仍可逐段接力。</p>
+                  <p className="text-[12px] text-[var(--ink-3)] mt-0.5 leading-relaxed">
+                    {autoRunning ? "AI 正在逐段落墨，写完自动呈现全文；中途离开再回来进度不丢。" : "AI 一次写完剩余全部段落；写完可逐段留意见进化。下方仍可逐段接力。"}
+                  </p>
                 </div>
-                <button
-                  onClick={() => generateAll.mutate({ draftId: id })}
-                  disabled={generateAll.isPending}
-                  className="px-5 py-2.5 text-[13.5px] font-bold bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
-                >
-                  {generateAll.isPending ? "AI 全文写作中…（逐段落墨，约 1–2 分钟）" : "⚑ AI 一气呵成写完全文"}
-                </button>
+                {!autoRunning && (
+                  <button
+                    onClick={() => generateAll.mutate({ draftId: id })}
+                    className="px-5 py-2.5 text-[13.5px] font-bold bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90"
+                  >
+                    ⚑ AI 一气呵成写完全文
+                  </button>
+                )}
+                {autoRunning && <span className="text-[13px] font-bold text-[var(--vermilion)]">AI 全文写作中…（约 1–2 分钟）</span>}
               </div>
             )}
 
@@ -202,14 +246,15 @@ export default function EssayDraftPage() {
               <div className="flex items-center gap-2.5 flex-wrap">
                 <button
                   onClick={() => generateParagraph.mutate({ draftId: id, regenerate: false })}
-                  disabled={generateParagraph.isPending}
+                  disabled={generateParagraph.isPending || autoRunning}
                   className="px-6 py-2.5 text-[14px] font-bold bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
                 >
                   {generateParagraph.isPending ? "AI 起草中…（约 30 秒）" : `⚑ 让 AI 起草第 ${state.currentPara} 段`}
                 </button>
                 <button
                   onClick={() => setWritingSelf(true)}
-                  className="px-4 py-2.5 text-[13px] font-bold border border-[var(--line)] rounded-[2px] text-[var(--ink-2)] hover:border-[var(--ink-2)]"
+                  disabled={autoRunning}
+                  className="px-4 py-2.5 text-[13px] font-bold border border-[var(--line)] rounded-[2px] text-[var(--ink-2)] hover:border-[var(--ink-2)] disabled:opacity-40"
                 >
                   ✍ 我自己写本段
                 </button>
@@ -269,6 +314,11 @@ export default function EssayDraftPage() {
                   </div>
                 </div>
               </>
+            )}
+            {slowPending && (
+              <p className="text-[12px] text-[var(--ink-3)] border-l-2 border-[var(--line)] pl-2.5">
+                模型偶发内容审计会自动退避重试，单次最长约 2–4 分钟；已写内容不会丢，离开再回来进度还在。
+              </p>
             )}
             {(generateParagraph.isError || confirmParagraph.isError || generateAll.isError || reviseParagraph.isError) && (
               <p className="text-[13px] text-[var(--vermilion)] border-l-2 border-[var(--vermilion)] pl-2.5">

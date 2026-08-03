@@ -83,24 +83,34 @@ function NewDraftCard() {
 }
 
 function DraftsCard() {
+  const utils = trpc.useUtils();
   const { data: drafts } = trpc.essay.draftList.useQuery();
+  const removeDraft = trpc.essay.removeDraft.useMutation({ onSuccess: () => void utils.essay.draftList.invalidate() });
   if (!drafts || drafts.length === 0) return null;
   return (
     <PaperCard className="p-6">
       <BrushTitle as="h2" className="text-[17px]">进行中的写作</BrushTitle>
       <div className="mt-4 divide-y divide-[var(--line)] ink-stagger">
         {drafts.map((d) => (
-          <Link key={d.id} to={`/essay/draft/${d.id}`} className="flex items-center gap-3 py-2.5 group">
-            <StatusDot warn={d.step !== "done"} ok={d.step === "done"} />
-            <span className="font-bold text-[13.5px] group-hover:text-[var(--vermilion)] transition-colors">{d.title}</span>
-            <span className="text-[12px] text-[var(--ink-3)]">{TYPE_ZH[d.essayType as keyof typeof TYPE_ZH] ?? d.essayType}</span>
-            <b className={`px-1.5 py-0.5 text-[11.5px] rounded-[2px] ${d.step === "done" ? "bg-[var(--bamboo)]/15 text-[var(--bamboo)]" : "bg-[var(--vermilion)]/10 text-[var(--vermilion)]"}`}>
-              {STEP_ZH[d.step] ?? d.step}
-            </b>
-            <span className="flex-1" />
-            <span className="text-[12px] text-[var(--ink-3)]">{new Date(d.updatedAt).toLocaleDateString("zh-CN")}</span>
-            <span className="text-[12.5px] font-bold text-[var(--vermilion)]">→ 继续</span>
-          </Link>
+          <div key={d.id} className="flex items-center gap-3 py-2.5 group">
+            <Link to={`/essay/draft/${d.id}`} className="flex items-center gap-3 flex-1 min-w-0">
+              <StatusDot warn={d.step !== "done"} ok={d.step === "done"} />
+              <span className="font-bold text-[13.5px] group-hover:text-[var(--vermilion)] transition-colors">{d.title}</span>
+              <span className="text-[12px] text-[var(--ink-3)]">{TYPE_ZH[d.essayType as keyof typeof TYPE_ZH] ?? d.essayType}</span>
+              <b className={`px-1.5 py-0.5 text-[11.5px] rounded-[2px] ${d.step === "done" ? "bg-[var(--bamboo)]/15 text-[var(--bamboo)]" : "bg-[var(--vermilion)]/10 text-[var(--vermilion)]"}`}>
+                {STEP_ZH[d.step] ?? d.step}
+              </b>
+              <span className="flex-1" />
+              <span className="text-[12px] text-[var(--ink-3)]">{new Date(d.updatedAt).toLocaleDateString("zh-CN")}</span>
+              <span className="text-[12.5px] font-bold text-[var(--vermilion)]">→ 继续</span>
+            </Link>
+            <button
+              onClick={() => { if (confirm("丢弃这份草稿？（已收稿的作文不受影响）")) removeDraft.mutate({ draftId: d.id }); }}
+              className="shrink-0 text-[12px] font-bold text-[var(--vermilion)]/60 hover:text-[var(--vermilion)]"
+            >
+              丢弃
+            </button>
+          </div>
         ))}
       </div>
     </PaperCard>
@@ -173,28 +183,60 @@ function EssaysCard() {
 }
 
 function ReviewView({ review }: { review: Record<string, unknown> }) {
-  const dims = (review.dimensions ?? {}) as Record<string, { score?: number; comment?: string }>;
   const DIM_ZH: Record<string, string> = { content: "内容", organization: "结构", language: "语言", norms: "规范" };
+  // dimensions 兼容数组（[{name,zh,score,max,comment}]）与旧对象两种形态
+  const dimsRaw = review.dimensions;
+  const dims: { key: string; zh: string; score?: number; max?: number; comment?: string }[] = Array.isArray(dimsRaw)
+    ? (dimsRaw as { name?: string; zh?: string; score?: number; max?: number; comment?: string }[]).map((d) => ({
+        key: String(d.name ?? ""), zh: String(d.zh ?? DIM_ZH[String(d.name ?? "")] ?? d.name ?? ""), score: d.score, max: d.max, comment: d.comment,
+      }))
+    : Object.entries((dimsRaw ?? {}) as Record<string, { score?: number; max?: number; comment?: string }>).map(([k, v]) => ({
+        key: k, zh: DIM_ZH[k] ?? k, score: v?.score, max: v?.max, comment: v?.comment,
+      }));
+  const annotations = Array.isArray(review.annotations)
+    ? (review.annotations as { para?: number; issue?: string; suggestion?: string }[])
+    : [];
   return (
     <div className="book-frame p-5 space-y-4">
       <div className="flex items-baseline gap-3">
         <BrushTitle as="h3" vermilion className="text-[15px]">AI 批改</BrushTitle>
         {typeof review.score === "number" && (
-          <span className="text-[24px] font-bold text-[var(--vermilion)]" style={{ fontFamily: "var(--font-zh)" }}>{review.score}<span className="text-[13px] ml-1">分</span></span>
+          <span className="text-[24px] font-bold text-[var(--vermilion)]" style={{ fontFamily: "var(--font-zh)" }}>
+            {review.score}
+            <span className="text-[13px] ml-1">分{typeof review.maxScore === "number" ? ` / ${review.maxScore}` : ""}</span>
+          </span>
         )}
+        {typeof review.modelUsed === "string" && <span className="meta-label ml-auto">{String(review.modelUsed)}</span>}
       </div>
       {!!review.overall && <p className="text-[13.5px] leading-[1.9] text-[var(--ink-2)]">{String(review.overall)}</p>}
+      {!!review.summary && !review.overall && <p className="text-[13.5px] leading-[1.9] text-[var(--ink-2)]">{String(review.summary)}</p>}
       <div className="grid sm:grid-cols-2 gap-3">
-        {Object.entries(dims).map(([k, v]) => (
-          <div key={k} className="border border-[var(--line)] rounded-[2px] px-3.5 py-2.5">
+        {dims.map((d) => (
+          <div key={d.key} className="border border-[var(--line)] rounded-[2px] px-3.5 py-2.5">
             <p className="text-[12.5px] font-bold">
-              {DIM_ZH[k] ?? k}
-              {typeof v?.score === "number" && <b className="text-[var(--vermilion)] ml-2">{v.score}</b>}
+              {d.zh}
+              {typeof d.score === "number" && (
+                <b className="text-[var(--vermilion)] ml-2">{d.score}{typeof d.max === "number" ? <span className="text-[var(--ink-3)] font-normal">/{d.max}</span> : null}</b>
+              )}
             </p>
-            {!!v?.comment && <p className="text-[12.5px] text-[var(--ink-2)] mt-1 leading-relaxed">{v.comment}</p>}
+            {!!d.comment && <p className="text-[12.5px] text-[var(--ink-2)] mt-1 leading-relaxed">{d.comment}</p>}
           </div>
         ))}
       </div>
+      {annotations.length > 0 && (
+        <div>
+          <div className="meta-label mb-1.5">逐段批注</div>
+          {annotations.map((a, i) => (
+            <div key={i} className="flex gap-2.5 border-l-2 border-[var(--bamboo)]/60 pl-3 mb-2 text-[12.5px] leading-relaxed">
+              {typeof a.para === "number" && <b className="shrink-0 text-[var(--ink-3)]">P{a.para}</b>}
+              <div>
+                {!!a.issue && <p className="text-[var(--ink-2)]">{a.issue}</p>}
+                {!!a.suggestion && <p className="text-[var(--bamboo)] mt-0.5">{a.suggestion}</p>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {Array.isArray(review.highlights) && review.highlights.length > 0 && (
         <div>
           <div className="meta-label mb-1.5">亮点句</div>
@@ -217,9 +259,15 @@ function ReviewView({ review }: { review: Record<string, unknown> }) {
       )}
       {!!review.modelParagraph && (
         <div>
-          <div className="meta-label mb-1.5">参考段落</div>
+          <div className="meta-label mb-1.5">最弱段高分示范改写</div>
           <p className="text-[13px] leading-[1.95] text-[var(--ink-2)] whitespace-pre-wrap bg-[var(--paper-deep)]/40 rounded-[2px] p-3" style={{ fontFamily: "var(--font-en), var(--font-zh)" }}>{String(review.modelParagraph)}</p>
         </div>
+      )}
+      {!!review.modelEssay && (
+        <details className="group">
+          <summary className="cursor-pointer text-[12.5px] font-bold text-[var(--ink-2)] hover:text-[var(--vermilion)] select-none">同题范文 · 点击展开</summary>
+          <p className="mt-2 text-[13px] leading-[1.95] text-[var(--ink-2)] whitespace-pre-wrap bg-[var(--paper-deep)]/40 rounded-[2px] p-3" style={{ fontFamily: "var(--font-en), var(--font-zh)" }}>{String(review.modelEssay)}</p>
+        </details>
       )}
     </div>
   );

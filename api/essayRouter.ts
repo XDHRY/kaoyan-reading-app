@@ -136,7 +136,7 @@ export const essayRouter = createRouter({
     .input(
       z.object({
         essayType: essayTypeEnum,
-        prompt: z.string().min(1).max(4000),
+        prompt: z.string().trim().min(10, "题目太短了：至少写一句完整的 Directions").max(4000),
         useMaterials: z.boolean().default(false),
         mode: z.enum(["guided", "auto"]).default("guided"),
       }),
@@ -200,7 +200,7 @@ export const essayRouter = createRouter({
         "essay_drafter",
         await promptOf("essay_drafter", FALLBACK_PROMPTS.essay_drafter, uid),
         `作文类型：${ESSAY_TYPE_ZH[draft.essayType]}\n题目：\n${draft.prompt}\n\n完整提纲：\n${JSON.stringify(state.outline)}\n\n当前要写第 ${paraNo} 段：${JSON.stringify(outlineItem)}\n已完成段落：\n${state.paragraphs.join("\n\n") || "（无）"}${materials ? `\n\n学生的个人素材（可参考）：\n${materials}` : ""}`,
-        { maxTokens: 8192, userId: uid },
+        { maxTokens: 4096, userId: uid },
       );
       const paragraph = extractParagraph(data);
       if (!paragraph) throw new Error("模型未返回段落正文，请重试");
@@ -249,7 +249,7 @@ export const essayRouter = createRouter({
           "essay_drafter",
           await promptOf("essay_drafter", FALLBACK_PROMPTS.essay_drafter, uid),
           `作文类型：${ESSAY_TYPE_ZH[draft.essayType]}\n题目：\n${draft.prompt}\n\n完整提纲：\n${JSON.stringify(state.outline)}\n\n当前要写第 ${paraNo} 段：${JSON.stringify(outlineItem)}\n已完成段落：\n${state.paragraphs.filter(Boolean).join("\n\n") || "（无）"}${materials ? `\n\n学生的个人素材（可参考）：\n${materials}` : ""}`,
-          { maxTokens: 8192, userId: uid },
+          { maxTokens: 4096, userId: uid },
         );
         const paragraph = extractParagraph(data);
         if (!paragraph) throw new Error(`第 ${paraNo} 段未生成成功，请重试（已完成的段落会保留）`);
@@ -280,7 +280,7 @@ export const essayRouter = createRouter({
         "essay_drafter",
         await promptOf("essay_drafter", FALLBACK_PROMPTS.essay_drafter, uid),
         `作文类型：${ESSAY_TYPE_ZH[draft.essayType]}\n题目：\n${draft.prompt}\n\n完整提纲：\n${JSON.stringify(state.outline)}\n\n当前要重写第 ${input.paraNo} 段：${JSON.stringify(outlineItem)}\n该段现状：\n${current}\n\n学生的修改意见：${input.note}\n其他段落（保持衔接）：\n${state.paragraphs.filter((p, i) => p && i !== input.paraNo - 1).join("\n\n") || "（无）"}${materials ? `\n\n学生的个人素材（可参考）：\n${materials}` : ""}`,
-        { maxTokens: 8192, userId: uid },
+        { maxTokens: 4096, userId: uid },
       );
       const paragraph = extractParagraph(data);
       if (!paragraph) throw new Error("模型未返回段落正文，请重试");
@@ -330,6 +330,14 @@ export const essayRouter = createRouter({
   draftStatus: privateQuery.input(z.object({ draftId: z.number() })).query(async ({ ctx, input }) => {
     const draft = await assertDraftOwner(input.draftId, ctx.user.id);
     return { id: draft.id, title: draft.title, essayType: draft.essayType, prompt: draft.prompt, state: draft.state, essayId: draft.essayId, updatedAt: draft.updatedAt };
+  }),
+
+  /** 丢弃草稿（未成文的写作会话；收稿后的正式作文不受影响） */
+  removeDraft: privateQuery.input(z.object({ draftId: z.number() })).mutation(async ({ ctx, input }) => {
+    const db = getDb();
+    await assertDraftOwner(input.draftId, ctx.user.id);
+    await db.delete(essayDrafts).where(eq(essayDrafts.id, input.draftId));
+    return { ok: true };
   }),
 
   draftList: privateQuery.query(async ({ ctx }) => {
