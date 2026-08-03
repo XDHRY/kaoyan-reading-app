@@ -9,6 +9,7 @@ import {
   chatJson,
   promptOf,
   extractQTypes,
+  extractItems,
   officialOf,
   type ContentPack,
 } from "./agentCore";
@@ -117,7 +118,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
           payload.modelStructure = structRes.model;
         }
         if (qaRes) {
-          payload.qAnalysis = qaRes.data.items;
+          payload.qAnalysis = extractItems(qaRes.data as unknown as Record<string, unknown>, "审题结果");
           payload.modelQuestion = qaRes.model;
         }
         const el = Date.now() - t0;
@@ -148,7 +149,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
           `文章：\n${text}\n\n审题结果：\n${JSON.stringify(payload.qAnalysis, null, 2)}`,
           { maxTokens: 16384, userId: uid },
         );
-        payload.locate = res.data.items;
+        payload.locate = extractItems(res.data as unknown as Record<string, unknown>, "定位结果");
         payload.modelLocate = res.model;
         await setStage("locate", "ok", { elapsedMs: Date.now() - t0 });
       } catch (e) {
@@ -182,7 +183,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
             baseUser + fixNote,
             { maxTokens: 16384, userId: uid },
           );
-          solveData = solved.data;
+          solveData = { items: extractItems(solved.data as unknown as Record<string, unknown>, "解题结果") };
           lastModel = solved.model;
           trace.push({ stage: "solve", ok: true, note: attempt === 0 ? "首次解题" : `第${attempt}次打回重解` });
           const reviewed = await chatJson<Record<string, unknown>>(
@@ -248,7 +249,13 @@ export async function runPipelineJob(jobId: number): Promise<void> {
           `文章：\n${text}\n\n题目：\n${qText}\n\n定位证据：\n${JSON.stringify(locate)}`,
           { maxTokens: 4096, userId: uid },
         );
-        const flags = res.data.items
+        let flagSource: { qNo: number; answer: string; why?: string }[] = [];
+        try {
+          flagSource = extractItems(res.data as unknown as Record<string, unknown>, "交叉验证结果") as typeof flagSource;
+        } catch {
+          /* 交叉验证是辅助阶段：缺列表时降级为空标记，不拖垮已完成的解题产物 */
+        }
+        const flags = flagSource
           .map((c) => {
             const mine = solved.find((s) => s.qNo === c.qNo);
             return {

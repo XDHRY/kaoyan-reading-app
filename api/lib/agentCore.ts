@@ -239,7 +239,8 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
   "wordTarget": "目标词数说明（如：小作文100词左右，大作文160~200词）",
   "tips": "本题写作要点提醒（中文，80字内）"
 }
-铁律：提纲严格符合考研作文结构范式（大作文三段：描述→阐释→评论；小作文按文体格式）；keyExpressions 必须是地道英文且难度适配考研。`,
+铁律：提纲严格符合考研作文结构范式（大作文三段：描述→阐释→评论；小作文按文体格式）；keyExpressions 必须是地道英文且难度适配考研。
+提质要求：图画/图表作文的第一段提纲必须把「总体趋势（或画面核心）」与「具体数据/时间锚点」拆成两个独立要点；分析段要点须给出可展开的论证角度（如文化需求、公共服务、外部环境），不接受空泛的"分析原因"。`,
   essay_drafter: `你是考研英语写作教练。任务：按已确认的提纲为学生逐段撰写作文段落。
 你会拿到：题目、完整提纲、当前要写第几段、（可选）学生提供的个人素材。
 输出 JSON：{
@@ -247,7 +248,12 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
   "highlights": [{"en": "本段亮点表达", "zh": "汉语解释", "why": "为什么这句能拿分（中文，30字内）"}],
   "note": "本段写作说明（中文，60字内）：这段是怎么落实提纲的"
 }
-铁律：语言符合考研英语一高分标准（句式有变化、衔接自然、用词准确）；严格围绕本段提纲，不越界写其他段的内容；学生提供了素材时要自然化用。`,
+铁律：语言符合考研英语一高分标准（句式有变化、衔接自然、用词准确）；严格围绕本段提纲，不越界写其他段的内容；学生提供了素材时要自然化用。
+提质要求：
+1. 词数是硬约束：小作文全文合计 100~120 词，每段控制在 2~4 句，宁精勿多；大作文按题目要求的词数区间写足但不冗长。
+2. 图表/图画描述段：每一个趋势判断都必须锚定题目给出的具体年份或数据（如 rose steadily from 2015 to 2019, peaking in 2019），不许只写 the lowest point of the period 这类无锚点表述。
+3. 题目未给足画面/数据细节时，用中性、合理的概括照常成文（如 overall, an upward trend with fluctuations），绝不输出「无法描述」「请补充图片」之类的元信息，也不得向用户提问。
+4. 用词地道优先于炫技，杜绝生硬造词（如 pre-decline peak）与模板腔套话；书信的语气要匹配收信人关系（朋友之间不用过于正式的商务腔）。`,
   essay_reviewer: `你是考研英语作文阅卷官，按考研英语一评分标准批改作文。任务：给出评分与逐段批注。
 评分维度：content（内容切题完整）/organization（结构清晰连贯）/language（语言准确多样）/norms（格式规范，小作文尤其重要）。
 输出 JSON：{
@@ -258,7 +264,11 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
   "modelEssay": "同题范文（英文，考研高分水平）",
   "summary": "总评（中文，100字内）：主要优点 + 最该改的一个问题"
 }
-铁律：评分严格按考研标准不灌水；批注具体到句子；范文长度符合题目词数要求。`,
+铁律：评分严格按考研标准不灌水；批注具体到句子；范文长度符合题目词数要求。
+提质要求：
+1. 词数明显超出或不足题目要求时，必须在 norms 维度扣分，并在 summary 中写明实际词数与要求。
+2. 批注按对得分的影响排序：审题与信息具体性 > 结构衔接 > 语言地道度；每段最多抓一个最该改的问题，不堆砌小瑕疵。
+3. 图表/图画作文重点检查：趋势判断是否锚定具体年份与数据、原因分析是否具体明确——含糊指代（如 exceptional periods）必须点名并要求改写（如 the COVID-19 pandemic）。`,
 };
 
 /** 让模型只输出 JSON，并容错解析；截断/非法 JSON 自动要求模型补全重试，偶发审计/限流自动重试 */
@@ -322,6 +332,18 @@ export async function chatJson<T>(
     }
   }
   throw lastErr ?? new Error("模型调用失败");
+}
+
+/** 容错提取模型返回的题目/结果列表：兼容 items/questions/results/list/answers 等键名，缺失时显式报错（不静默放空） */
+export function extractItems(data: Record<string, unknown>, what = "结果列表"): Record<string, unknown>[] {
+  for (const k of ["items", "questions", "results", "list", "answers", "analysis", "outline", "paragraphs", "plan"]) {
+    const v = data[k];
+    if (Array.isArray(v) && v.length > 0 && typeof v[0] === "object") return v as Record<string, unknown>[];
+  }
+  for (const v of Object.values(data)) {
+    if (Array.isArray(v) && v.length > 0 && typeof v[0] === "object") return v as Record<string, unknown>[];
+  }
+  throw new Error(`模型未返回${what}，请重试`);
 }
 
 export async function promptOf(role: string, fallback: string, userId?: number): Promise<string> {

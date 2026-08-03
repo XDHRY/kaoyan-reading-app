@@ -9,6 +9,7 @@ import { playSound } from "@/hooks/useSound";
 type OutlineItem = { para: number; purpose: string; points: string[]; keyExpressions: string[] };
 type DraftState = {
   step: "outline" | "drafting" | "done";
+  mode?: "guided" | "auto";
   outline: OutlineItem[];
   tips?: string;
   wordTarget?: string;
@@ -53,16 +54,25 @@ export default function EssayDraftPage() {
   const state = (data?.state ?? null) as DraftState | null;
 
   const confirmOutline = trpc.essay.confirmOutline.useMutation({ onSuccess: () => void utils.essay.draftStatus.invalidate() });
+  const reviseOutline = trpc.essay.reviseOutline.useMutation({ onSuccess: () => { void utils.essay.draftStatus.invalidate(); setOutlineNote(""); } });
   const generateParagraph = trpc.essay.generateParagraph.useMutation();
+  const generateAll = trpc.essay.generateAll.useMutation({ onSuccess: () => void utils.essay.draftStatus.invalidate() });
+  const reviseParagraph = trpc.essay.reviseParagraph.useMutation({ onSuccess: () => { void utils.essay.draftStatus.invalidate(); setParaNote(""); } });
   const confirmParagraph = trpc.essay.confirmParagraph.useMutation({ onSuccess: () => void utils.essay.draftStatus.invalidate() });
   const finishDraft = trpc.essay.finishDraft.useMutation({ onSuccess: () => { void utils.essay.draftStatus.invalidate(); void utils.essay.list.invalidate(); void utils.essay.draftList.invalidate(); } });
 
   const [edited, setEdited] = useState("");
+  const [writingSelf, setWritingSelf] = useState(false);
+  const [outlineNote, setOutlineNote] = useState("");
+  const [paraNote, setParaNote] = useState("");
+  const [editPara, setEditPara] = useState<number | null>(null);
+  const [editText, setEditText] = useState("");
   const [title, setTitle] = useState("");
 
   useEffect(() => {
     if (state && state.step === "drafting") {
       setEdited(state.paragraphs[state.currentPara - 1] ?? "");
+      setWritingSelf(false);
     }
   }, [state?.currentPara, state?.step, state?.paragraphs?.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -128,12 +138,35 @@ export default function EssayDraftPage() {
               </div>
             ))}
           </div>
+          {/* 人留参考意见 → 提纲进化 */}
+          <div className="border border-dashed border-[var(--line)] rounded-[2px] p-4 space-y-2.5">
+            <div className="meta-label">对提纲有想法？留一句参考意见，AI 按意见进化</div>
+            <textarea
+              value={outlineNote}
+              onChange={(e) => setOutlineNote(e.target.value)}
+              rows={2}
+              placeholder="如：第二段想加一个原因分析；keyExpressions 多给些衔接词……"
+              className="w-full border border-[var(--line)] rounded-[2px] px-3 py-2 text-[13px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)]"
+            />
+            <button
+              onClick={() => reviseOutline.mutate({ draftId: id, note: outlineNote.trim() })}
+              disabled={reviseOutline.isPending || outlineNote.trim().length < 2}
+              className="px-4 py-2 text-[13px] font-bold border border-[var(--line)] rounded-[2px] text-[var(--ink-2)] hover:border-[var(--ink-2)] disabled:opacity-40"
+            >
+              {reviseOutline.isPending ? "提纲进化中…（约 20 秒）" : "⟳ 按意见进化提纲"}
+            </button>
+            {reviseOutline.isError && (
+              <p className="text-[13px] text-[var(--vermilion)] border-l-2 border-[var(--vermilion)] pl-2.5">
+                {(reviseOutline.error as { message?: string }).message ?? "进化失败，请重试"}
+              </p>
+            )}
+          </div>
           <button
             onClick={() => confirmOutline.mutate({ draftId: id })}
             disabled={confirmOutline.isPending}
             className="px-6 py-2.5 text-[14px] font-bold bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
           >
-            提纲无碍，写第一段 →
+            {state.mode === "auto" ? "提纲无碍，AI 一气呵成 →" : "提纲无碍，写第一段 →"}
           </button>
         </PaperCard>
       )}
@@ -149,14 +182,38 @@ export default function EssayDraftPage() {
               </div>
             )}
 
-            {!state.paragraphs[state.currentPara - 1] ? (
-              <button
-                onClick={() => generateParagraph.mutate({ draftId: id, regenerate: false })}
-                disabled={generateParagraph.isPending}
-                className="px-6 py-2.5 text-[14px] font-bold bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
-              >
-                {generateParagraph.isPending ? "AI 起草中…（约 30 秒）" : `⚑ 让 AI 起草第 ${state.currentPara} 段`}
-              </button>
+            {state.mode === "auto" && (
+              <div className="border border-[var(--vermilion)]/40 bg-[var(--vermilion)]/5 rounded-[2px] p-4 flex items-center gap-3 flex-wrap">
+                <div className="flex-1 min-w-48">
+                  <p className="text-[13.5px] font-bold text-[var(--vermilion)]">一气呵成模式</p>
+                  <p className="text-[12px] text-[var(--ink-3)] mt-0.5 leading-relaxed">AI 一次写完剩余全部段落；写完可逐段留意见进化。下方仍可逐段接力。</p>
+                </div>
+                <button
+                  onClick={() => generateAll.mutate({ draftId: id })}
+                  disabled={generateAll.isPending}
+                  className="px-5 py-2.5 text-[13.5px] font-bold bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
+                >
+                  {generateAll.isPending ? "AI 全文写作中…（逐段落墨，约 1–2 分钟）" : "⚑ AI 一气呵成写完全文"}
+                </button>
+              </div>
+            )}
+
+            {!state.paragraphs[state.currentPara - 1] && !writingSelf ? (
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  onClick={() => generateParagraph.mutate({ draftId: id, regenerate: false })}
+                  disabled={generateParagraph.isPending}
+                  className="px-6 py-2.5 text-[14px] font-bold bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
+                >
+                  {generateParagraph.isPending ? "AI 起草中…（约 30 秒）" : `⚑ 让 AI 起草第 ${state.currentPara} 段`}
+                </button>
+                <button
+                  onClick={() => setWritingSelf(true)}
+                  className="px-4 py-2.5 text-[13px] font-bold border border-[var(--line)] rounded-[2px] text-[var(--ink-2)] hover:border-[var(--ink-2)]"
+                >
+                  ✍ 我自己写本段
+                </button>
+              </div>
             ) : (
               <>
                 {curHighlight && (curHighlight.highlights.length > 0 || curHighlight.note) && (
@@ -166,7 +223,7 @@ export default function EssayDraftPage() {
                   </div>
                 )}
                 <div>
-                  <div className="meta-label mb-1.5">在 AI 草稿上改写成你的版本 · 直接编辑</div>
+                  <div className="meta-label mb-1.5">{writingSelf && !state.paragraphs[state.currentPara - 1] ? "自己写本段 · 写完定稿" : "在 AI 草稿上改写成你的版本 · 直接编辑"}</div>
                   <textarea
                     value={edited}
                     onChange={(e) => setEdited(e.target.value)}
@@ -192,11 +249,30 @@ export default function EssayDraftPage() {
                     {generateParagraph.isPending ? "重写中…" : "⟳ AI 换一版"}
                   </button>
                 </div>
+                {/* 人留参考意见 → 本段进化 */}
+                <div className="border border-dashed border-[var(--line)] rounded-[2px] p-3.5 space-y-2">
+                  <div className="meta-label">留句参考意见，AI 按意见进化本段</div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      value={paraNote}
+                      onChange={(e) => setParaNote(e.target.value)}
+                      placeholder="如：更正式一点；多加一个衔接词；把例子换成科技类……"
+                      className="flex-1 min-w-52 border border-[var(--line)] rounded-[2px] px-3 py-2 text-[13px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)]"
+                    />
+                    <button
+                      onClick={() => reviseParagraph.mutate({ draftId: id, paraNo: state.currentPara, note: paraNote.trim() })}
+                      disabled={reviseParagraph.isPending || paraNote.trim().length < 2}
+                      className="px-4 py-2 text-[13px] font-bold border border-[var(--line)] rounded-[2px] text-[var(--ink-2)] hover:border-[var(--ink-2)] disabled:opacity-40"
+                    >
+                      {reviseParagraph.isPending ? "进化中…" : "⟳ 按意见进化本段"}
+                    </button>
+                  </div>
+                </div>
               </>
             )}
-            {(generateParagraph.isError || confirmParagraph.isError) && (
+            {(generateParagraph.isError || confirmParagraph.isError || generateAll.isError || reviseParagraph.isError) && (
               <p className="text-[13px] text-[var(--vermilion)] border-l-2 border-[var(--vermilion)] pl-2.5">
-                {((generateParagraph.error ?? confirmParagraph.error) as { message?: string } | null)?.message ?? "操作失败，请重试"}
+                {((generateParagraph.error ?? confirmParagraph.error ?? generateAll.error ?? reviseParagraph.error) as { message?: string } | null)?.message ?? "操作失败，请重试"}
               </p>
             )}
           </PaperCard>
@@ -227,8 +303,56 @@ export default function EssayDraftPage() {
           <div className="space-y-4">
             {state.paragraphs.map((p, i) => (
               <div key={i} className="border border-[var(--line)] rounded-[2px] p-4">
-                <div className="meta-label mb-1.5">第 {i + 1} 段</div>
-                <p className="text-[13.5px] leading-[1.95] whitespace-pre-wrap" style={{ fontFamily: "var(--font-en), var(--font-zh)" }}>{p}</p>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <div className="meta-label">第 {i + 1} 段</div>
+                  <span className="flex-1" />
+                  <button
+                    onClick={() => { if (editPara === i + 1) { setEditPara(null); } else { setEditPara(i + 1); setEditText(p); setParaNote(""); } }}
+                    className="text-[12px] font-bold text-[var(--ink-2)] hover:text-[var(--vermilion)]"
+                  >
+                    {editPara === i + 1 ? "收起" : "修改 / 留意见"}
+                  </button>
+                </div>
+                {editPara === i + 1 ? (
+                  <div className="space-y-2.5">
+                    <textarea
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      rows={Math.max(5, editText.split("\n").length + 2)}
+                      className="w-full border border-[var(--line)] rounded-[2px] px-3.5 py-3 text-[13.5px] leading-[1.95] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)]"
+                      style={{ fontFamily: "var(--font-en), var(--font-zh)" }}
+                    />
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        onClick={() => { confirmParagraph.mutate({ draftId: id, paraNo: i + 1, content: editText.trim() }); setEditPara(null); }}
+                        disabled={confirmParagraph.isPending || editText.trim().length < 10}
+                        className="px-4 py-2 text-[13px] font-bold bg-[var(--bamboo)] text-[var(--paper)] rounded-[2px] print-shadow disabled:opacity-40"
+                      >
+                        ✓ 保存此段
+                      </button>
+                      <input
+                        value={paraNote}
+                        onChange={(e) => setParaNote(e.target.value)}
+                        placeholder="参考意见：更正式 / 换个例子 / 加衔接词……"
+                        className="flex-1 min-w-48 border border-[var(--line)] rounded-[2px] px-3 py-2 text-[12.5px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)]"
+                      />
+                      <button
+                        onClick={() => reviseParagraph.mutate({ draftId: id, paraNo: i + 1, note: paraNote.trim() })}
+                        disabled={reviseParagraph.isPending || paraNote.trim().length < 2}
+                        className="px-4 py-2 text-[13px] font-bold border border-[var(--line)] rounded-[2px] text-[var(--ink-2)] hover:border-[var(--ink-2)] disabled:opacity-40"
+                      >
+                        {reviseParagraph.isPending ? "进化中…" : "⟳ 按意见进化"}
+                      </button>
+                    </div>
+                    {reviseParagraph.isError && (
+                      <p className="text-[12.5px] text-[var(--vermilion)] border-l-2 border-[var(--vermilion)] pl-2.5">
+                        {(reviseParagraph.error as { message?: string }).message ?? "进化失败，请重试"}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[13.5px] leading-[1.95] whitespace-pre-wrap" style={{ fontFamily: "var(--font-en), var(--font-zh)" }}>{p}</p>
+                )}
               </div>
             ))}
           </div>

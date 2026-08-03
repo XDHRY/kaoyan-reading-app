@@ -6,7 +6,7 @@ import { getDb } from "./queries/connection";
 import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs, siteSettings, answerDiffs } from "@db/schema";
 import { buildMethodContext } from "./lib/methodKnowledge";
 import { runPipelineJob } from "./lib/pipelineRunner";
-import { loadContent, normalizeGenerated, chatJson, promptOf, officialOf, passageTextOf } from "./lib/agentCore";
+import { loadContent, normalizeGenerated, chatJson, promptOf, officialOf, passageTextOf, extractItems } from "./lib/agentCore";
 import { ERROR_TYPES } from "@contracts/constants";
 import { rateLimit } from "./lib/rate";
 
@@ -293,13 +293,13 @@ export const agentRouter = createRouter({
       const qText = qs
         .map((q) => `第${q.qNo}题：${q.stem}\n选项：${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join(" / ")}`)
         .join("\n\n");
-      const { data, model } = await chatJson<{ items: unknown[] }>(
+      const { data, model } = await chatJson<Record<string, unknown>>(
         "agent_question",
         system,
         `文章：\n${passageText(passage)}\n\n题目：\n${qText}`,
         { userId: uid },
       );
-      return { items: data.items, model };
+      return { items: extractItems(data, "审题结果"), model };
     }),
 
   /** A3 定位 */
@@ -311,13 +311,13 @@ export const agentRouter = createRouter({
       const system =
         (await promptOf("agent_locator", FALLBACK_PROMPTS.agent_locator, uid)) +
         (await buildMethodContext("agent_locator", extractQTypes(input.questionAnalysis)));
-      const { data, model } = await chatJson<{ items: unknown[] }>(
+      const { data, model } = await chatJson<Record<string, unknown>>(
         "agent_locator",
         system,
         `文章：\n${passageText(passage)}\n\n审题结果：\n${JSON.stringify(input.questionAnalysis, null, 2)}`,
         { userId: uid },
       );
-      return { items: data.items, model };
+      return { items: extractItems(data, "定位结果"), model };
     }),
 
   /** A4 解题 + A5 校验（打回最多重跑 2 次） */
@@ -353,13 +353,13 @@ export const agentRouter = createRouter({
       let fixNote = "";
 
       for (let attempt = 0; attempt <= MAX_RETRY; attempt++) {
-        const solved = await chatJson<{ items: unknown[] }>(
+        const solved = await chatJson<Record<string, unknown>>(
           "agent_solver",
           solverSystem,
           baseUser + fixNote,
           { maxTokens: 16384, userId: uid },
         );
-        solveData = solved.data;
+        solveData = { items: extractItems(solved.data, "解题结果") };
         lastModel = solved.model;
         trace.push({ stage: "solve", ok: true, note: attempt === 0 ? "首次解题" : `第${attempt}次打回重解` });
 

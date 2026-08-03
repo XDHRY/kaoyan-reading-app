@@ -4,16 +4,18 @@ import { TRPCError } from "@trpc/server";
 import { createRouter, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { essays, essayDrafts, userMaterials } from "@db/schema";
-import { chatJson, promptOf, FALLBACK_PROMPTS } from "./lib/agentCore";
+import { chatJson, promptOf, FALLBACK_PROMPTS, extractItems } from "./lib/agentCore";
 
-/** 引导式写作状态机：outline(待确认提纲) → drafting(逐段生成/确认) → done(已合成成稿) */
+/** 引导式写作状态机：outline(待确认提纲) → drafting(逐段生成/确认) → done(已合成成稿)
+ *  mode: guided=接力引导（逐段人机接力）；auto=一气呵成（AI 走完全阶段，人给参考意见再进化） */
 interface DraftState {
   step: "outline" | "drafting" | "done";
+  mode?: "guided" | "auto";
   outline: { para: number; purpose: string; points: string[]; keyExpressions: string[] }[];
   tips?: string;
   wordTarget?: string;
   paragraphs: string[];
-  highlights: Record<string, unknown>[];
+  highlights: { para: number; highlights: string[]; note: string }[];
   currentPara: number;
   useMaterials: boolean;
 }
@@ -38,6 +40,38 @@ async function assertEssayOwner(id: number, userId: number) {
   if (!essay) throw new TRPCError({ code: "NOT_FOUND", message: "作文不存在" });
   if (essay.userId !== userId) throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该作文" });
   return essay;
+}
+
+/** 宽容提取段落正文：模型偶尔不用约定键名（paragraph/text/content/draft），
+ *  依次回退，最后取对象里最长的字符串值——宁宽容不误杀（v5.6 假推进根因修复） */
+function extractParagraph(data: Record<string, unknown>): string {
+  for (const k of ["paragraph", "text", "content", "draft", "essay"]) {
+    const v = data[k];
+    if (typeof v === "string" && v.trim().length > 20) return v.trim();
+  }
+  let best = "";
+  for (const v of Object.values(data)) {
+    if (typeof v === "string" && v.trim().length > best.length) best = v.trim();
+  }
+  return best;
+}
+
+/** 亮点归一化：提示词产出对象 {en,zh,why}，统一成一行字符串供前端直接渲染 */
+function normalizeHighlights(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((h) => {
+      if (typeof h === "string") return h;
+      if (h && typeof h === "object") {
+        const o = h as Record<string, unknown>;
+        const en = String(o.en ?? "").trim();
+        const zh = String(o.zh ?? "").trim();
+        const why = String(o.why ?? "").trim();
+        return [en, zh && `（${zh}）`, why && `——${why}`].filter(Boolean).join("");
+      }
+      return "";
+    })
+    .filter(Boolean);
 }
 
 /** 用户素材注入文本（useMaterials 开启时） */
@@ -104,6 +138,7 @@ export const essayRouter = createRouter({
         essayType: essayTypeEnum,
         prompt: z.string().min(1).max(4000),
         useMaterials: z.boolean().default(false),
+        mode: z.enum(["guided", "auto"]).default("guided"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -118,7 +153,8 @@ export const essayRouter = createRouter({
       );
       const state: DraftState = {
         step: "outline",
-        outline: Array.isArray(data.outline) ? (data.outline as DraftState["outline"]) : [],
+        mode: input.mode,
+        outline: extractItems(data, "写作提纲") as DraftState["outline"],
         tips: String(data.tips ?? ""),
         wordTarget: String(data.wordTarget ?? ""),
         paragraphs: [],
@@ -166,17 +202,92 @@ export const essayRouter = createRouter({
         `作文类型：${ESSAY_TYPE_ZH[draft.essayType]}\n题目：\n${draft.prompt}\n\n完整提纲：\n${JSON.stringify(state.outline)}\n\n当前要写第 ${paraNo} 段：${JSON.stringify(outlineItem)}\n已完成段落：\n${state.paragraphs.join("\n\n") || "（无）"}${materials ? `\n\n学生的个人素材（可参考）：\n${materials}` : ""}`,
         { maxTokens: 8192, userId: uid },
       );
-      const paragraph = String(data.paragraph ?? "").trim();
+      const paragraph = extractParagraph(data);
       if (!paragraph) throw new Error("模型未返回段落正文，请重试");
-      if (input.regenerate && state.paragraphs.length >= paraNo) {
-        state.paragraphs[paraNo - 1] = paragraph;
-        state.highlights[paraNo - 1] = { para: paraNo, highlights: data.highlights ?? [], note: String(data.note ?? "") };
-      } else {
-        state.paragraphs[paraNo - 1] = paragraph;
-        state.highlights[paraNo - 1] = { para: paraNo, highlights: data.highlights ?? [], note: String(data.note ?? "") };
-      }
+      state.paragraphs[paraNo - 1] = paragraph;
+      state.highlights[paraNo - 1] = { para: paraNo, highlights: normalizeHighlights(data.highlights), note: String(data.note ?? "") };
       await db.update(essayDrafts).set({ state: state as unknown as Record<string, unknown> }).where(eq(essayDrafts.id, draft.id));
       return { state, paragraph, paraNo, totalParas: state.outline.length };
+    }),
+
+  /** 按人的参考意见进化提纲（仅提纲阶段可用） */
+  reviseOutline: privateQuery
+    .input(z.object({ draftId: z.number(), note: z.string().min(1).max(2000) }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      const uid = ctx.user.id;
+      const draft = await assertDraftOwner(input.draftId, uid);
+      const state = draft.state as unknown as DraftState;
+      if (state.step !== "outline") throw new TRPCError({ code: "BAD_REQUEST", message: "提纲已确认，进入写作阶段后不能再改提纲" });
+      const { data } = await chatJson<Record<string, unknown>>(
+        "essay_outliner",
+        await promptOf("essay_outliner", FALLBACK_PROMPTS.essay_outliner, uid),
+        `作文类型：${ESSAY_TYPE_ZH[draft.essayType]}\n题目：\n${draft.prompt}\n\n上一版提纲：\n${JSON.stringify(state.outline)}\n\n学生的修改意见：${input.note}\n\n请按意见给出进化后的完整提纲。`,
+        { maxTokens: 4096, userId: uid },
+      );
+      state.outline = extractItems(data, "写作提纲") as DraftState["outline"];
+      state.tips = String(data.tips ?? state.tips ?? "");
+      await db.update(essayDrafts).set({ state: state as unknown as Record<string, unknown> }).where(eq(essayDrafts.id, draft.id));
+      return { state };
+    }),
+
+  /** 一气呵成：AI 依次写完所有剩余段落（auto 模式主入口；guided 模式亦可用来补全余段） */
+  generateAll: privateQuery
+    .input(z.object({ draftId: z.number() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      const uid = ctx.user.id;
+      const draft = await assertDraftOwner(input.draftId, uid);
+      const state = draft.state as unknown as DraftState;
+      if (state.step !== "drafting") throw new TRPCError({ code: "BAD_REQUEST", message: "请先确认提纲" });
+      const materials = state.useMaterials ? await materialsText(uid) : "";
+      const total = state.outline.length;
+      for (let paraNo = 1; paraNo <= total; paraNo++) {
+        if (state.paragraphs[paraNo - 1]) continue; // 幂等：已写的段跳过
+        const outlineItem = state.outline.find((o) => o.para === paraNo) ?? state.outline[paraNo - 1];
+        const { data } = await chatJson<Record<string, unknown>>(
+          "essay_drafter",
+          await promptOf("essay_drafter", FALLBACK_PROMPTS.essay_drafter, uid),
+          `作文类型：${ESSAY_TYPE_ZH[draft.essayType]}\n题目：\n${draft.prompt}\n\n完整提纲：\n${JSON.stringify(state.outline)}\n\n当前要写第 ${paraNo} 段：${JSON.stringify(outlineItem)}\n已完成段落：\n${state.paragraphs.filter(Boolean).join("\n\n") || "（无）"}${materials ? `\n\n学生的个人素材（可参考）：\n${materials}` : ""}`,
+          { maxTokens: 8192, userId: uid },
+        );
+        const paragraph = extractParagraph(data);
+        if (!paragraph) throw new Error(`第 ${paraNo} 段未生成成功，请重试（已完成的段落会保留）`);
+        state.paragraphs[paraNo - 1] = paragraph;
+        state.highlights[paraNo - 1] = { para: paraNo, highlights: normalizeHighlights(data.highlights), note: String(data.note ?? "") };
+        // 每段落库一次：中途失败不丢已完成进度
+        await db.update(essayDrafts).set({ state: state as unknown as Record<string, unknown> }).where(eq(essayDrafts.id, draft.id));
+      }
+      state.currentPara = total + 1;
+      await db.update(essayDrafts).set({ state: state as unknown as Record<string, unknown> }).where(eq(essayDrafts.id, draft.id));
+      return { state, totalParas: total };
+    }),
+
+  /** 按人的参考意见进化某一段（两种模式通用：人给意见 → AI 重写该段） */
+  reviseParagraph: privateQuery
+    .input(z.object({ draftId: z.number(), paraNo: z.number(), note: z.string().min(1).max(2000) }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      const uid = ctx.user.id;
+      const draft = await assertDraftOwner(input.draftId, uid);
+      const state = draft.state as unknown as DraftState;
+      if (state.step !== "drafting") throw new TRPCError({ code: "BAD_REQUEST", message: "请先确认提纲" });
+      const current = state.paragraphs[input.paraNo - 1];
+      if (!current) throw new TRPCError({ code: "BAD_REQUEST", message: "该段还没有正文，请先生成或自己写" });
+      const outlineItem = state.outline.find((o) => o.para === input.paraNo) ?? state.outline[input.paraNo - 1];
+      const materials = state.useMaterials ? await materialsText(uid) : "";
+      const { data } = await chatJson<Record<string, unknown>>(
+        "essay_drafter",
+        await promptOf("essay_drafter", FALLBACK_PROMPTS.essay_drafter, uid),
+        `作文类型：${ESSAY_TYPE_ZH[draft.essayType]}\n题目：\n${draft.prompt}\n\n完整提纲：\n${JSON.stringify(state.outline)}\n\n当前要重写第 ${input.paraNo} 段：${JSON.stringify(outlineItem)}\n该段现状：\n${current}\n\n学生的修改意见：${input.note}\n其他段落（保持衔接）：\n${state.paragraphs.filter((p, i) => p && i !== input.paraNo - 1).join("\n\n") || "（无）"}${materials ? `\n\n学生的个人素材（可参考）：\n${materials}` : ""}`,
+        { maxTokens: 8192, userId: uid },
+      );
+      const paragraph = extractParagraph(data);
+      if (!paragraph) throw new Error("模型未返回段落正文，请重试");
+      state.paragraphs[input.paraNo - 1] = paragraph;
+      state.highlights[input.paraNo - 1] = { para: input.paraNo, highlights: normalizeHighlights(data.highlights), note: String(data.note ?? "") };
+      await db.update(essayDrafts).set({ state: state as unknown as Record<string, unknown> }).where(eq(essayDrafts.id, draft.id));
+      return { state, paragraph, paraNo: input.paraNo };
     }),
 
   /** 确认当前段（可替换为用户修改版）→ 推进到下一段 */
@@ -187,7 +298,7 @@ export const essayRouter = createRouter({
       const draft = await assertDraftOwner(input.draftId, ctx.user.id);
       const state = draft.state as unknown as DraftState;
       state.paragraphs[input.paraNo - 1] = input.content;
-      state.currentPara = input.paraNo + 1;
+      if (input.paraNo >= state.currentPara) state.currentPara = input.paraNo + 1; // 回改旧段不倒退进度
       await db.update(essayDrafts).set({ state: state as unknown as Record<string, unknown> }).where(eq(essayDrafts.id, draft.id));
       return { state, nextPara: state.currentPara, totalParas: state.outline.length };
     }),

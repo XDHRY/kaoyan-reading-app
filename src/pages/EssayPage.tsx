@@ -17,20 +17,34 @@ function NewDraftCard() {
   const utils = trpc.useUtils();
   const startDraft = trpc.essay.startDraft.useMutation();
   const [essayType, setEssayType] = useState<keyof typeof TYPE_ZH>("letter");
+  const [mode, setMode] = useState<"guided" | "auto">("guided");
   const [prompt, setPrompt] = useState("");
   const [useMaterials, setUseMaterials] = useState(false);
   const { data: materials } = trpc.essay.materialList.useQuery();
 
   const go = async () => {
-    const r = await startDraft.mutateAsync({ essayType, prompt: prompt.trim(), useMaterials });
+    const r = await startDraft.mutateAsync({ essayType, prompt: prompt.trim(), useMaterials, mode });
     void utils.essay.draftList.invalidate();
     nav(`/essay/draft/${r.id}`);
   };
 
   return (
     <PaperCard frame className="p-6">
-      <BrushTitle as="h2" vermilion className="text-[19px]">开一次引导式写作</BrushTitle>
-      <p className="meta-label mt-1.5">GUIDED WRITING · 拟提纲 → 逐段写 → 收稿批改</p>
+      <BrushTitle as="h2" vermilion className="text-[19px]">开一次写作</BrushTitle>
+      <p className="meta-label mt-1.5">WRITING · 拟提纲 → 写正文 → 收稿批改</p>
+      <div className="grid sm:grid-cols-2 gap-2.5 mt-4">
+        {([
+          { m: "guided" as const, zh: "接力引导", en: "GUIDED", desc: "AI 起草一段、你改一段，也可整段自己写——一步一印。" },
+          { m: "auto" as const, zh: "一气呵成", en: "AUTO", desc: "AI 一次走完全文；你在每个阶段留参考意见，按意见进化。" },
+        ]).map((o) => (
+          <button key={o.m} onClick={() => setMode(o.m)} className={`text-left border rounded-[2px] px-3.5 py-3 transition-colors ${mode === o.m ? "border-[var(--vermilion)] bg-[var(--vermilion)]/5" : "border-[var(--line)] hover:border-[var(--ink-2)]"}`}>
+            <p className={`text-[13.5px] font-bold ${mode === o.m ? "text-[var(--vermilion)]" : "text-[var(--ink)]"}`}>
+              {o.zh} <span className="meta-label ml-1">{o.en}</span>
+            </p>
+            <p className="text-[12px] text-[var(--ink-3)] mt-1 leading-relaxed">{o.desc}</p>
+          </button>
+        ))}
+      </div>
       <div className="flex items-center gap-2 flex-wrap mt-4">
         {(Object.keys(TYPE_ZH) as (keyof typeof TYPE_ZH)[]).map((t) => (
           <button key={t} onClick={() => setEssayType(t)} className={`px-3 py-1.5 text-[13px] border rounded-[2px] transition-colors ${essayType === t ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)] text-[var(--ink-2)] hover:border-[var(--ink-2)]"}`}>
@@ -277,7 +291,7 @@ export default function EssayPage() {
           <div>
             <BrushTitle as="h1" vermilion className="text-[34px]">作文工坊</BrushTitle>
             <p className="text-[14px] text-[var(--ink-3)] mt-2.5">
-              引导式写作：AI 拟提纲 → 你逐段写 → AI 四维度批改。素材库的积累会被优先调用。
+              两种写法：接力引导（逐段人机接力）/ 一气呵成（AI 全走、你留意见进化）。收稿后 AI 四维度批改。
               <span className="meta-label ml-2">ESSAY WORKSHOP</span>
             </p>
           </div>
