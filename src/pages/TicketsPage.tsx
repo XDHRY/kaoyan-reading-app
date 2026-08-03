@@ -163,7 +163,7 @@ function MyTickets() {
       {rows.length === 0 && (
         <div className="text-center py-14 text-[var(--ink-3)]">
           <Seal size={76} seed="ticket-empty" text="天下无障" center="顺" />
-          <p className="mt-4 text-[14px]">还没有递过工单。右下角的「反馈」印，随叫随到。</p>
+          <p className="mt-4 text-[14px]">还没有递过工单。个人中心的「反馈与工单」区，随叫随到。</p>
         </div>
       )}
     </div>
@@ -222,7 +222,7 @@ export default function TicketsPage() {
             <div className="meta-label mb-2">HELP DESK · 工单与公告</div>
             <BrushTitle as="h1" className="text-[34px]">工单中心</BrushTitle>
             <p className="text-[14px] text-[var(--ink-3)] mt-2">
-              右下角「反馈」印递单，在这里追踪处理路线与掌门回复；公告每一期都留档。
+              在个人中心「反馈与工单」递单，在这里追踪处理路线与掌门回复；公告每一期都留档。
             </p>
           </div>
           <Seal size={72} seed="tickets" text="有求必应" center="应" />

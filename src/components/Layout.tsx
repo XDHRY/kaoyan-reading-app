@@ -6,9 +6,9 @@ import { useUser } from "@/hooks/useUser";
 import { useFontSize } from "@/hooks/useFontSize";
 import { AnalysisPrefProvider } from "@/components/analysis/CollapsibleAnalysis";
 import { recallGate } from "@/components/ProfileGate";
-import { FeedbackFab } from "@/components/FeedbackFab";
 import { useGlobalShortcuts, useImmersiveState, setImmersive } from "@/hooks/useShortcuts";
 
+// 主导航只留学习高频项；工单/设置等低频去处收进用户菜单，保持顶栏呼吸感
 const NAV = [
   { to: "/", label: "仪表盘", end: true },
   { to: "/sop", label: "SOP 图谱" },
@@ -22,8 +22,6 @@ const NAV = [
   { to: "/generate", label: "AI 出题" },
   { to: "/guide", label: "指南" },
   { to: "/manual", label: "手册" },
-  { to: "/tickets", label: "工单" },
-  { to: "/settings", label: "设置" },
 ];
 
 /** 移动端底栏五席：最高频去处 */
@@ -65,6 +63,20 @@ function UserBadge() {
             className="block w-full text-left px-3 py-2 text-[14px] rounded-[2px] hover:bg-[var(--paper-deep)]"
           >
             我的统计
+          </Link>
+          <Link
+            to="/tickets"
+            onClick={() => setOpen(false)}
+            className="block w-full text-left px-3 py-2 text-[14px] rounded-[2px] hover:bg-[var(--paper-deep)]"
+          >
+            工单与公告
+          </Link>
+          <Link
+            to="/settings"
+            onClick={() => setOpen(false)}
+            className="block w-full text-left px-3 py-2 text-[14px] rounded-[2px] hover:bg-[var(--paper-deep)]"
+          >
+            设置中心
           </Link>
           {user.role === "admin" && (
             <Link
@@ -168,12 +180,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <FeedbackFab />
       <main className="max-w-[1400px] mx-auto px-4 md:px-8 py-8">
         <AnalysisPrefProvider>{children}</AnalysisPrefProvider>
       </main>
 
-      <footer className="hairline-b border-t border-[var(--line)] mt-16 mb-16 md:mb-0">
+      <footer className="hairline-b border-t border-[var(--line)] mt-16 mb-28 md:mb-0">
         <div className="max-w-[1400px] mx-auto px-4 md:px-8 py-8 flex flex-wrap items-center justify-between gap-4">
           <div>
             <span className="meta-label">KAOYAN READING · SOP COACH</span>
@@ -233,6 +244,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   {n.label}
                 </NavLink>
               ))}
+              {/* 低频去处（顶栏不收，抽屉保留可达性） */}
+              <NavLink to="/tickets" onClick={() => setMoreOpen(false)} className="border border-[var(--line)] rounded-[2px] py-2.5 text-center text-[13.5px] text-[var(--ink-2)]">
+                工单
+              </NavLink>
+              <NavLink to="/settings" onClick={() => setMoreOpen(false)} className="border border-[var(--line)] rounded-[2px] py-2.5 text-center text-[13.5px] text-[var(--ink-2)]">
+                设置
+              </NavLink>
               <NavLink to="/me" onClick={() => setMoreOpen(false)} className="border border-[var(--line)] rounded-[2px] py-2.5 text-center text-[13.5px] text-[var(--ink-2)]">
                 个人中心
               </NavLink>

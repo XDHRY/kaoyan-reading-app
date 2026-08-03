@@ -10,6 +10,18 @@ export default function LibraryPage() {
 
   const years = useMemo(() => [...new Set((passages ?? []).map((p) => p.year))].sort((a, b) => b - a), [passages]);
   const shown = (passages ?? []).filter((p) => yearFilter === 0 || p.year === yearFilter);
+  // 警示说明按年份去重：同一年的 4 篇同源同说明，逐卡重复 68 次只是噪音；
+  // 每个年份只在第一张卡上展示，其余三篇静默（年份筛选视图下同理）
+  const firstOfYear = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const p of shown) if (!m.has(p.year)) m.set(p.year, p.id);
+    return m;
+  }, [shown]);
+  const noteOfYear = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const p of shown) if (p.verifyNote && !m.has(p.year)) m.set(p.year, p.verifyNote);
+    return m;
+  }, [shown]);
 
   return (
     <div>
@@ -60,8 +72,11 @@ export default function LibraryPage() {
                 <div className="text-[14px] text-[var(--ink-3)]">
                   {p.paraCount} 个自然段 · 5 题
                 </div>
-                {p.verifyNote && (
-                  <div className="text-[12px] text-[#b98a2f] mt-2 leading-snug">△ {p.verifyNote.slice(0, 40)}</div>
+                {noteOfYear.get(p.year) && firstOfYear.get(p.year) === p.id && (
+                  <div className="text-[12px] text-[#b98a2f] mt-2 leading-snug">
+                    △ {noteOfYear.get(p.year)!.slice(0, 40)}
+                    <span className="text-[var(--ink-3)]">（本年四篇同）</span>
+                  </div>
                 )}
                 <div className="mt-4 text-[14px] text-[var(--vermilion)] font-bold">开始练习 →</div>
               </PaperCard>

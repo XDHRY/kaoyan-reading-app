@@ -4,6 +4,7 @@ import { trpc } from "@/providers/trpc";
 import { useUser } from "@/hooks/useUser";
 import { BrushTitle } from "@/components/ink/decor";
 import { Seal } from "@/components/ink/Seal";
+import { FeedbackForm } from "@/components/FeedbackForm";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -215,6 +216,11 @@ export default function MePage() {
           控制练习页里每题「AI 教练解析」框的默认状态（任何时候都可以点击展开/收起）。
         </p>
         <CollapsePrefSwitch />
+      </Section>
+
+      {/* 反馈与工单 */}
+      <Section title="反馈与工单">
+        <FeedbackForm />
       </Section>
 
       {/* 学习档案入口 */}

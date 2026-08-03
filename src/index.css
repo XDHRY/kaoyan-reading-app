@@ -244,6 +244,13 @@ html[data-theme="dark"] .ink-hero-art {
   }
 }
 
+/* 窄屏降噪：印章不玩落章旋转（截图与滚屏时的飘移感），直接安静呈现 */
+@media (max-width: 767.98px) {
+  .seal-stamp {
+    animation: none !important;
+  }
+}
+
 /* ============ v2：三档字号（整体缩放） ============
    zoom 作用于 html（标准行为：Chromium/Safari/FF≥126）；
    老 Firefox（<126 不支持 zoom）回退 transform:scale + 宽度补偿，两条分支互斥不叠加。 */
