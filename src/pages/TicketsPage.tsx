@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useUser } from "@/hooks/useUser";
@@ -198,8 +198,12 @@ function NoticeBoard() {
 }
 
 export default function TicketsPage() {
-  const { user } = useUser();
+  const { user, ready } = useUser();
   const [tab, setTab] = useState<"mine" | "notices">("mine");
+  // 游客从首页横幅「公告榜 →」进来，直接落在公告页
+  useEffect(() => {
+    if (ready && !user) setTab("notices");
+  }, [ready, user]);
   return (
     <div className="max-w-[860px] mx-auto">
       <InkReveal>

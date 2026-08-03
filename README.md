@@ -1,73 +1,60 @@
-# React + TypeScript + Vite
+# 考研传统阅读助手（纸上功夫）
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + Vite + Tailwind（水墨古风）前端，Hono + tRPC 11 + Drizzle ORM + MySQL/TiDB 后端，LLM 渠道中台 + 六阶段解题流水线。
 
-Currently, two official plugins are available:
+## 快速上手
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+cp .env.example .env   # 填 DATABASE_URL 等
+npm install
+npm run build          # 前端 vite build + 后端 esbuild → dist/boot.js
+NODE_ENV=production node dist/boot.js   # 单进程：静态站点 + tRPC + 自举迁移
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+首次启动自动：建表（幂等迁移）→ 种子数据（SOP 条款/真题语料/预置渠道）→ 管理员账号（`ADMIN_PASSWORD` 可覆盖，否则打印一次随机密码）。
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## 项目结构（扩充时按此落位）
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
 ```
+contracts/          前后端共享契约：constants(题型/错因六分法)、types、errors
+db/                 schema.ts（全部表定义）→ drizzle-kit generate → migrations/（幂等应用）
+api/                后端（Hono + tRPC）
+  router.ts         总路由：每个业务域一个 *Router.ts，新增模块在此注册一行
+  middleware.ts     publicQuery / privateQuery / adminQuery 三级守卫
+  context.ts        请求上下文（session → user）
+  lib/              横切能力：bootstrap(自举迁移+种子)、rate(限流)、auth、http、pipelineRunner
+  llm/client.ts     渠道中台：按绑定选模型，密钥只在服务端（DB/env）
+src/                前端
+  pages/            一页一文件，App.tsx 注册路由
+  components/ink/   设计系统：decor(BrushTitle/PaperCard/InkDivider)、Seal——新页面只能用这套
+  components/       布局与功能件（FeedbackFab 全站反馈印、ProfileGate、OnboardingTour…）
+  components/analysis/  解析视图族（五段式解析/结构图/差异分析/RetroCard）
+  hooks/            useUser/useToast/useSound/useShortcuts…
+  lib/              errorLog(全局错误捕获→工单随单)、safeStorage、analysisTypes
+public/art|sounds  AI 生成的水墨素材与音效
+verifier/           验收标准（v1…vN/CRITERIA.md）+ 运行记录（runs/），追加式，不覆盖
+```
+
+## 加一个新模块的标准动作（六步）
+
+1. `db/schema.ts` 加表 → `npx drizzle-kit generate --name xxx`（启动时幂等应用，老部署自愈）
+2. `api/xxxRouter.ts` 用三级守卫写接口，`router.ts` 注册一行；共享横切能力放 `api/lib/`
+3. `src/pages/XxxPage.tsx` 用 `components/ink` 设计系统搭页，`App.tsx` + `Layout.tsx` 接路由/导航
+4. 契约（枚举/常量）放 `contracts/`，前后端同源，禁止各自硬编码
+5. 测试套件追加断言（见下），全绿后才算完成
+6. `verifier/vN/CRITERIA.md` 写验收标准，`runs/` 记录本轮结果
+
+## 设计红线（历任迭代的共识）
+
+- **只加不改**：新功能复用既有载体（如定制卷复用 generatedSets），不动既有判分路径
+- 判分唯一基准是官方答案（`officialOf`），AI 答案仅降级参考
+- 密钥只存服务端（DB/env），前端只见掩码；密码只存 scrypt 加盐哈希
+- 真题语料仅供个人学习，不做公开分发；`.env` 永不打包
+- 任务生命周期：僵尸清扫 + 心跳 + 25 分钟总时限 + 断点续跑
+- 古风契约：7 个 CSS 变量、rounded-[2px]、无图标库、Seal/BrushTitle/meta-label 微文案
+
+## 测试
+
+测试脚本在 `/mnt/agents/tmp_tests/`（随环境），trpc_call 助手在技能目录。
+核心套件：`test_v5_api`（76）· `test_v51_api`（35：定制卷/跟我练）· `test_v53_api`（22：工单公告）· `roleplay_v52`（36：三角色遍历）· `smoke_v5/v51/v53/manual`（Playwright 共 73）· `quality_review`（92 量规）。
+每次交付：全量回归 + 干净树部署模拟（git archive → 构建 → 启动 → 健康检查）。

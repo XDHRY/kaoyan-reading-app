@@ -40,14 +40,28 @@ export default function Home() {
   const nextPassage = (passages ?? [])[0]; // 列表按年份倒序，取最新一篇
   const lastPassage = passages?.find((p) => p.id === stats?.lastPassageId);
 
+  // 公告横幅只露摘要（标题 + 首行截断），全文请到 工单 · 公告榜 阅读
+  const announcement = siteInfo?.announcement ?? "";
+  const annTitle = announcement.match(/^【[^】]*】/)?.[0] ?? "";
+  const annBody = announcement.slice(annTitle.length).replace(/\s+/g, " ").trim();
+  const annDigest = annBody.length > 72 ? `${annBody.slice(0, 72)}……` : annBody;
+
   return (
     <div>
       <OnboardingTour />
-      {siteInfo?.announcement && (
-        <PaperCard frame className="mb-8 px-5 py-3.5 flex items-start gap-3">
-          <span className="shrink-0 text-[12px] px-2 py-0.5 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] font-bold mt-0.5">公告</span>
-          <p className="text-[14.5px] leading-relaxed">{siteInfo.announcement}</p>
-        </PaperCard>
+      {announcement && (
+        <Link to="/tickets" className="block mb-8 group" aria-label="查看公告全文">
+          <PaperCard frame className="px-5 py-3.5 flex items-center gap-3 transition-colors group-hover:border-[var(--vermilion)]">
+            <span className="shrink-0 text-[12px] px-2 py-0.5 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] font-bold">公告</span>
+            <p className="text-[14.5px] leading-relaxed truncate min-w-0 flex-1">
+              {annTitle && <span className="font-bold">{annTitle} </span>}
+              {annDigest}
+            </p>
+            <span className="shrink-0 text-[12px] text-[var(--ink-3)] transition-colors group-hover:text-[var(--vermilion)]">
+              公告榜 →
+            </span>
+          </PaperCard>
+        </Link>
       )}
       {/* 题字区：水墨山水衬底 + 竖排 + 印章落款 */}
       <div className="relative flex items-start justify-between mb-10 overflow-hidden rounded-[2px]">
