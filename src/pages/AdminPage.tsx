@@ -414,6 +414,7 @@ function TicketsAdminTab() {
   const [replyText, setReplyText] = useState("");
   const [nextStatus, setNextStatus] = useState<string>("");
   const [noticeTitle, setNoticeTitle] = useState("");
+  const [noticeDigest, setNoticeDigest] = useState("");
   const [noticeBody, setNoticeBody] = useState("");
   const { data: notices, refetch: refetchNotices } = trpc.ticket.notices.useQuery();
   const detailQ = trpc.ticket.detail.useQuery({ id: openId ?? 0 }, { enabled: openId !== null });
@@ -425,7 +426,7 @@ function TicketsAdminTab() {
     },
   });
   const publish = trpc.ticket.publishNotice.useMutation({
-    onSuccess: () => { setNoticeTitle(""); setNoticeBody(""); void refetchNotices(); void utils.auth.siteInfo.invalidate(); },
+    onSuccess: () => { setNoticeTitle(""); setNoticeDigest(""); setNoticeBody(""); void refetchNotices(); void utils.auth.siteInfo.invalidate(); },
   });
   const removeNotice = trpc.ticket.removeNotice.useMutation({ onSuccess: () => { void refetchNotices(); void utils.auth.siteInfo.invalidate(); } });
   const rows = data ?? [];
@@ -527,6 +528,13 @@ function TicketsAdminTab() {
             placeholder="期号标题（如：第五期 · 定制卷上线）"
             className="w-full border border-[var(--line)] rounded-[2px] px-3 py-2 text-[14px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)] mb-2"
           />
+          <input
+            value={noticeDigest}
+            onChange={(e) => setNoticeDigest(e.target.value)}
+            maxLength={160}
+            placeholder="一句话简介（首页横幅与公告榜摘要位；留空则自动从正文提取）"
+            className="w-full border border-[var(--line)] rounded-[2px] px-3 py-2 text-[13.5px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)] mb-2"
+          />
           <textarea
             value={noticeBody}
             onChange={(e) => setNoticeBody(e.target.value)}
@@ -536,7 +544,7 @@ function TicketsAdminTab() {
             className="w-full border border-[var(--line)] rounded-[2px] px-3 py-2 text-[13.5px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)]"
           />
           <button
-            onClick={() => publish.mutate({ title: noticeTitle.trim(), content: noticeBody.trim() })}
+            onClick={() => publish.mutate({ title: noticeTitle.trim(), content: noticeBody.trim(), digest: noticeDigest.trim() || undefined })}
             disabled={publish.isPending || noticeTitle.trim().length < 2 || noticeBody.trim().length < 2}
             className="mt-2 px-4 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] text-[13.5px] font-bold disabled:opacity-40"
           >发布并同步首页横幅</button>
@@ -552,7 +560,7 @@ function TicketsAdminTab() {
                 <button onClick={() => { if (confirm("撤下这一期？")) removeNotice.mutate({ id: n.id }); }}
                   className="text-[11.5px] text-[var(--vermilion)] underline underline-offset-2">撤下</button>
               </div>
-              <p className="text-[12px] text-[var(--ink-3)] mt-1 line-clamp-2">{n.content}</p>
+              <p className="text-[12px] text-[var(--ink-3)] mt-1 line-clamp-2">{n.digest || n.content}</p>
             </PaperCard>
           ))}
         </div>

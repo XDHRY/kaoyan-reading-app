@@ -525,6 +525,8 @@ export type TicketAttachment = typeof ticketAttachments.$inferSelect;
 export const announcements = mysqlTable("announcements", {
   id: serial("id").primaryKey(),
   title: varchar("title", { length: 128 }).notNull(),
+  // 一句话简介：首页横幅与公告榜摘要位；发布时可不填，服务端自动从正文提取
+  digest: text("digest"),
   content: text("content").notNull(),
   authorName: varchar("author_name", { length: 64 }).notNull().default("掌门"),
   createdAt: timestamp("created_at").notNull().defaultNow(),

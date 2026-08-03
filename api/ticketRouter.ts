@@ -25,6 +25,13 @@ const attachmentInput = z.object({
 
 const STATUS_FLOW = ["open", "processing", "resolved", "closed"] as const;
 
+/** 未填简介时自动提取：取正文首段，压平空白，截到 ~90 字 */
+function deriveDigest(content: string): string {
+  const firstPara = content.split(/\n\s*\n|\n/)[0] ?? "";
+  const flat = firstPara.replace(/\s+/g, " ").trim();
+  return flat.length > 90 ? `${flat.slice(0, 90)}……` : flat;
+}
+
 async function assertTicketOwner(ticketId: number, userId: number) {
   const db = getDb();
   const t = await db.query.tickets.findFirst({ where: and(eq(tickets.id, ticketId), eq(tickets.userId, userId)) });
@@ -232,20 +239,28 @@ export const ticketRouter = createRouter({
       return { ok: true };
     }),
 
-  /** 发布公告（每一期留档 + 同步首页横幅） */
+  /** 发布公告（每一期留档 + 同步首页横幅；横幅只用标题+简介，不上全文） */
   publishNotice: adminQuery
-    .input(z.object({ title: z.string().min(2).max(128), content: z.string().min(2).max(8000) }))
+    .input(
+      z.object({
+        title: z.string().min(2).max(128),
+        content: z.string().min(2).max(8000),
+        // 一句话简介：横幅与公告榜摘要位；可不填，自动从正文提取
+        digest: z.string().max(160).optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      const digest = (input.digest ?? "").trim() || deriveDigest(input.content);
       const [{ id }] = await db
         .insert(announcements)
-        .values({ title: input.title, content: input.content, authorName: ctx.user.name || "掌门" })
+        .values({ title: input.title, digest, content: input.content, authorName: ctx.user.name || "掌门" })
         .$returningId();
-      // 兼容旧横幅：最新一期同步到 siteSettings.announcement
+      // 兼容旧横幅：最新一期同步到 siteSettings.announcement（摘要格式）
       await db
         .insert(siteSettings)
-        .values({ k: "announcement", v: `【${input.title}】${input.content}` })
-        .onDuplicateKeyUpdate({ set: { v: `【${input.title}】${input.content}` } });
+        .values({ k: "announcement", v: `【${input.title}】${digest}` })
+        .onDuplicateKeyUpdate({ set: { v: `【${input.title}】${digest}` } });
       return { id };
     }),
 
@@ -254,10 +269,11 @@ export const ticketRouter = createRouter({
     const db = getDb();
     await db.delete(announcements).where(eq(announcements.id, input.id));
     const latest = (await db.select().from(announcements).orderBy(desc(announcements.id)).limit(1))[0];
+    const banner = latest ? `【${latest.title}】${latest.digest || deriveDigest(latest.content)}` : "";
     await db
       .insert(siteSettings)
-      .values({ k: "announcement", v: latest ? `【${latest.title}】${latest.content}` : "" })
-      .onDuplicateKeyUpdate({ set: { v: latest ? `【${latest.title}】${latest.content}` : "" } });
+      .values({ k: "announcement", v: banner })
+      .onDuplicateKeyUpdate({ set: { v: banner } });
     return { ok: true };
   }),
 });

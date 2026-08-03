@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useUser } from "@/hooks/useUser";
 import { useToast } from "@/hooks/useToast";
@@ -184,6 +184,9 @@ function NoticeBoard() {
             <span className="flex-1" />
             <span className="text-[12px] text-[var(--ink-3)]">{n.authorName} · {new Date(n.createdAt).toLocaleDateString("zh-CN")}</span>
           </div>
+          {n.digest && (
+            <p className="text-[13px] text-[var(--ink-3)] mt-2 border-l-2 border-[var(--vermilion)]/40 pl-3">{n.digest}</p>
+          )}
           <p className="text-[14px] leading-[1.9] text-[var(--ink-2)] mt-3 whitespace-pre-wrap">{n.content}</p>
         </PaperCard>
       ))}
@@ -199,11 +202,18 @@ function NoticeBoard() {
 
 export default function TicketsPage() {
   const { user, ready } = useUser();
-  const [tab, setTab] = useState<"mine" | "notices">("mine");
-  // 游客从首页横幅「公告榜 →」进来，直接落在公告页
+  const [searchParams, setSearchParams] = useSearchParams();
+  const wantNotices = searchParams.get("tab") === "notices";
+  const [tab, setTab] = useState<"mine" | "notices">(wantNotices ? "notices" : "mine");
+  // 带 ?tab=notices 进来的（如首页横幅「公告榜 →」），一律直达公告页；
+  // 游客默认也落在公告页（不看签到门）
   useEffect(() => {
-    if (ready && !user) setTab("notices");
-  }, [ready, user]);
+    if (wantNotices || (ready && !user)) setTab("notices");
+  }, [wantNotices, ready, user]);
+  const switchTab = (t: "mine" | "notices") => {
+    setTab(t);
+    setSearchParams(t === "notices" ? { tab: "notices" } : {}, { replace: true });
+  };
   return (
     <div className="max-w-[860px] mx-auto">
       <InkReveal>
@@ -221,11 +231,11 @@ export default function TicketsPage() {
 
       <div className="flex items-center gap-2 mt-6 mb-6">
         <button
-          onClick={() => setTab("mine")}
+          onClick={() => switchTab("mine")}
           className={`px-4 py-1.5 text-[14px] border rounded-[2px] ${tab === "mine" ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)]"}`}
         >我的工单</button>
         <button
-          onClick={() => setTab("notices")}
+          onClick={() => switchTab("notices")}
           className={`px-4 py-1.5 text-[14px] border rounded-[2px] ${tab === "notices" ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)]"}`}
         >公告榜</button>
       </div>

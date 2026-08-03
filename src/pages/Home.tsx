@@ -50,7 +50,7 @@ export default function Home() {
     <div>
       <OnboardingTour />
       {announcement && (
-        <Link to="/tickets" className="block mb-8 group" aria-label="查看公告全文">
+        <Link to="/tickets?tab=notices" className="block mb-8 group" aria-label="查看公告全文">
           <PaperCard frame className="px-5 py-3.5 flex items-center gap-3 transition-colors group-hover:border-[var(--vermilion)]">
             <span className="shrink-0 text-[12px] px-2 py-0.5 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] font-bold">公告</span>
             <p className="text-[14.5px] leading-relaxed truncate min-w-0 flex-1">

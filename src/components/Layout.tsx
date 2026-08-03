@@ -121,7 +121,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <div className="meta-label">PAPER · INK · METHOD</div>
             </div>
           </Link>
-          <nav className="flex-1 flex items-center gap-0.5 overflow-x-auto">
+          {/* 桌面端顶栏导航；窄屏由底部 TabBar + 更多抽屉接管，避免上下双导航 */}
+          <nav className="hidden md:flex flex-1 items-center gap-0.5 overflow-x-auto">
             {navItems.map((n) => (
               <NavLink
                 key={n.to}
@@ -139,6 +140,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </NavLink>
             ))}
           </nav>
+          {/* 窄屏占位：把右侧按钮组顶到最右 */}
+          <div className="flex-1 md:hidden" />
           {/* 字号三档 */}
           <button
             onClick={cycle}
