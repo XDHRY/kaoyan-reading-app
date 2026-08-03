@@ -10,6 +10,7 @@ import { insightRouter } from "./insightRouter";
 import { essayRouter } from "./essayRouter";
 import { exportRouter } from "./exportRouter";
 import { retroRouter } from "./retroRouter";
+import { ticketRouter } from "./ticketRouter";
 import { interactiveRouter } from "./interactiveRouter";
 
 export const appRouter = createRouter({
@@ -30,6 +31,7 @@ export const appRouter = createRouter({
   export: exportRouter,
   retro: retroRouter,
   interactive: interactiveRouter,
+  ticket: ticketRouter,
 });
 
 export type AppRouter = typeof appRouter;

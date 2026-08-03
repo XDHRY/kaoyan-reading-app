@@ -6,6 +6,7 @@ import { useUser } from "@/hooks/useUser";
 import { useFontSize } from "@/hooks/useFontSize";
 import { AnalysisPrefProvider } from "@/components/analysis/CollapsibleAnalysis";
 import { recallGate } from "@/components/ProfileGate";
+import { FeedbackFab } from "@/components/FeedbackFab";
 import { useGlobalShortcuts, useImmersiveState, setImmersive } from "@/hooks/useShortcuts";
 
 const NAV = [
@@ -21,6 +22,7 @@ const NAV = [
   { to: "/generate", label: "AI 出题" },
   { to: "/guide", label: "指南" },
   { to: "/manual", label: "手册" },
+  { to: "/tickets", label: "工单" },
   { to: "/settings", label: "设置" },
 ];
 
@@ -163,6 +165,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
+      <FeedbackFab />
       <main className="max-w-[1400px] mx-auto px-4 md:px-8 py-8">
         <AnalysisPrefProvider>{children}</AnalysisPrefProvider>
       </main>

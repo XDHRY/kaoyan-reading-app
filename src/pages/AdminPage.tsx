@@ -4,7 +4,7 @@ import { useUser } from "@/hooks/useUser";
 import { BrushTitle, PaperCard } from "@/components/ink/decor";
 import { Seal } from "@/components/ink/Seal";
 
-type Tab = "overview" | "users" | "settings" | "clauses";
+type Tab = "overview" | "tickets" | "users" | "settings" | "clauses";
 
 interface UserRow {
   id: number;
@@ -42,7 +42,7 @@ export default function AdminPage() {
         </h1>
       </div>
       <div className="flex gap-2 mb-6 flex-wrap">
-        {([["overview", "全站总览"], ["users", "用户治理"], ["settings", "站点闸口"], ["clauses", "知识库条款"]] as [Tab, string][]).map(([k, l]) => (
+        {([["overview", "全站总览"], ["tickets", "工单处理"], ["users", "用户治理"], ["settings", "站点闸口"], ["clauses", "知识库条款"]] as [Tab, string][]).map(([k, l]) => (
           <button
             key={k}
             onClick={() => setTab(k)}
@@ -53,6 +53,7 @@ export default function AdminPage() {
         ))}
       </div>
       {tab === "overview" && <OverviewTab />}
+      {tab === "tickets" && <TicketsAdminTab />}
       {tab === "users" && <UsersTab me={user!} />}
       {tab === "settings" && <SettingsTab />}
       {tab === "clauses" && <ClausesTab />}
@@ -397,6 +398,165 @@ function ClausesTab() {
           )}
         </PaperCard>
       ))}
+    </div>
+  );
+}
+
+/* ————— 工单处理台 ————— */
+const TICKET_STATUS: [string, string][] = [["all", "全部"], ["open", "待处理"], ["processing", "处理中"], ["resolved", "已解决"], ["closed", "已关闭"]];
+const TICKET_KIND: Record<string, string> = { bug: "报错", suggest: "建议", question: "疑问", other: "其他" };
+
+function TicketsAdminTab() {
+  const utils = trpc.useUtils();
+  const [status, setStatus] = useState("open");
+  const { data } = trpc.ticket.adminList.useQuery({ status: status as never });
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [nextStatus, setNextStatus] = useState<string>("");
+  const [noticeTitle, setNoticeTitle] = useState("");
+  const [noticeBody, setNoticeBody] = useState("");
+  const { data: notices, refetch: refetchNotices } = trpc.ticket.notices.useQuery();
+  const detailQ = trpc.ticket.detail.useQuery({ id: openId ?? 0 }, { enabled: openId !== null });
+  const adminReply = trpc.ticket.adminReply.useMutation({
+    onSuccess: () => {
+      setReplyText(""); setNextStatus("");
+      void detailQ.refetch();
+      void utils.ticket.adminList.invalidate();
+    },
+  });
+  const publish = trpc.ticket.publishNotice.useMutation({
+    onSuccess: () => { setNoticeTitle(""); setNoticeBody(""); void refetchNotices(); void utils.auth.siteInfo.invalidate(); },
+  });
+  const removeNotice = trpc.ticket.removeNotice.useMutation({ onSuccess: () => { void refetchNotices(); void utils.auth.siteInfo.invalidate(); } });
+  const rows = data ?? [];
+
+  return (
+    <div className="grid lg:grid-cols-[1fr_360px] gap-6">
+      {/* 左：工单队列 */}
+      <div>
+        <div className="flex gap-2 mb-4 flex-wrap">
+          {TICKET_STATUS.map(([k, l]) => (
+            <button key={k} onClick={() => setStatus(k)}
+              className={`px-3 py-1 text-[13px] border rounded-[2px] ${status === k ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)]"}`}
+            >{l}</button>
+          ))}
+        </div>
+        <div className="space-y-3">
+          {rows.map((t) => (
+            <PaperCard key={t.id} className="p-4">
+              <button className="w-full text-left" onClick={() => { setOpenId(openId === t.id ? null : t.id); setReplyText(""); setNextStatus(""); }}>
+                <div className="flex items-center gap-2 flex-wrap text-[12.5px]">
+                  <span className="meta-label">#{t.id}</span>
+                  <span className="meta-label text-[var(--ink-2)]">{TICKET_KIND[t.kind] ?? t.kind}</span>
+                  <span className="meta-label text-[var(--ink-3)]">{t.userName}</span>
+                  {t.pageUrl && <span className="meta-label text-[var(--ink-3)]">{t.pageUrl}</span>}
+                  <span className="flex-1" />
+                  <b className={`text-[12px] ${t.status === "open" ? "text-[var(--vermilion)]" : t.status === "resolved" ? "text-[var(--bamboo)]" : "text-[var(--ink-3)]"}`}>
+                    {TICKET_STATUS.find(([k]) => k === t.status)?.[1] ?? t.status}
+                  </b>
+                </div>
+                <p className="font-bold text-[15px] mt-1.5">{t.title}</p>
+              </button>
+
+              {openId === t.id && detailQ.data && (
+                <div className="mt-3 border-t border-dashed border-[var(--line)] pt-3 space-y-3">
+                  <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap">{detailQ.data.ticket.content}</p>
+                  {detailQ.data.ticket.errorText && (
+                    <p className="text-[12.5px] border-l-2 border-[var(--vermilion)] pl-2 text-[var(--ink-2)] whitespace-pre-wrap">{detailQ.data.ticket.errorText}</p>
+                  )}
+                  {detailQ.data.attachments.length > 0 && (
+                    <div className="flex gap-2 flex-wrap">
+                      {detailQ.data.attachments.map((a) => (
+                        <a key={a.id} href={`data:${a.mime};base64,${a.dataBase64}`} target="_blank" rel="noreferrer">
+                          <img src={`data:${a.mime};base64,${a.dataBase64}`} alt={a.name} className="h-20 border border-[var(--line)] rounded-[2px]" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[11.5px] text-[var(--ink-3)]">
+                    页面 {detailQ.data.ticket.pageUrl || "—"} · 视口 {detailQ.data.ticket.viewport} · v{detailQ.data.ticket.appVersion} · {detailQ.data.ticket.userAgent.slice(0, 80)}
+                  </p>
+                  {(detailQ.data.ticket.consoleErrors as { msg: string }[] | null)?.length ? (
+                    <ul className="space-y-0.5">
+                      {(detailQ.data.ticket.consoleErrors as { msg: string }[]).map((e, i) => (
+                        <li key={i} className="text-[11.5px] text-[var(--vermilion)]">⚑ {e.msg}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {detailQ.data.replies.map((r) => (
+                    <div key={r.id} className={`border rounded-[2px] p-2.5 text-[13px] ${r.authorRole === "admin" ? "border-[var(--vermilion)]/40" : "border-[var(--line)]"}`}>
+                      <span className="text-[11.5px] text-[var(--ink-3)]">{r.authorRole === "admin" ? "掌门" : r.authorName} · {new Date(r.createdAt).toLocaleString("zh-CN")}</span>
+                      <p className="mt-0.5 whitespace-pre-wrap">{r.content}</p>
+                    </div>
+                  ))}
+                  <textarea
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    rows={2}
+                    placeholder="回复用户（可同步流转状态）……"
+                    className="w-full border border-[var(--line)] rounded-[2px] px-3 py-2 text-[13.5px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)]"
+                  />
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      onClick={() => adminReply.mutate({ ticketId: t.id, content: replyText.trim(), status: (nextStatus || undefined) as never })}
+                      disabled={adminReply.isPending || !replyText.trim()}
+                      className="px-4 py-1.5 text-[13px] font-bold bg-[var(--ink)] text-[var(--paper)] rounded-[2px] disabled:opacity-40"
+                    >回复</button>
+                    {[["processing", "标为处理中"], ["resolved", "标为已解决"], ["closed", "关闭"], ["open", "重开"]].map(([k, l]) => (
+                      <button key={k} onClick={() => setNextStatus(nextStatus === k ? "" : k)}
+                        className={`px-2.5 py-1 text-[12px] border rounded-[2px] ${nextStatus === k ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)] text-[var(--ink-3)]"}`}
+                      >{l}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </PaperCard>
+          ))}
+          {rows.length === 0 && <p className="text-center py-10 text-[13.5px] text-[var(--ink-3)]">该状态下没有工单。</p>}
+        </div>
+      </div>
+
+      {/* 右：发公告 + 历期 */}
+      <div className="space-y-4">
+        <PaperCard frame className="p-5">
+          <div className="meta-label mb-2">NOTICE · 发新一期公告</div>
+          <input
+            value={noticeTitle}
+            onChange={(e) => setNoticeTitle(e.target.value)}
+            maxLength={128}
+            placeholder="期号标题（如：第五期 · 定制卷上线）"
+            className="w-full border border-[var(--line)] rounded-[2px] px-3 py-2 text-[14px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)] mb-2"
+          />
+          <textarea
+            value={noticeBody}
+            onChange={(e) => setNoticeBody(e.target.value)}
+            rows={4}
+            maxLength={8000}
+            placeholder="正文……"
+            className="w-full border border-[var(--line)] rounded-[2px] px-3 py-2 text-[13.5px] bg-[var(--paper)] focus:outline-none focus:border-[var(--ink-2)]"
+          />
+          <button
+            onClick={() => publish.mutate({ title: noticeTitle.trim(), content: noticeBody.trim() })}
+            disabled={publish.isPending || noticeTitle.trim().length < 2 || noticeBody.trim().length < 2}
+            className="mt-2 px-4 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] text-[13.5px] font-bold disabled:opacity-40"
+          >发布并同步首页横幅</button>
+          <p className="text-[11.5px] text-[var(--ink-3)] mt-2">每一期都会留在「工单中心 · 公告榜」，用户可逐期回看。</p>
+        </PaperCard>
+        <div className="space-y-2">
+          {(notices ?? []).map((n) => (
+            <PaperCard key={n.id} className="p-3.5">
+              <div className="flex items-baseline gap-2">
+                <b className="text-[13.5px]">{n.title}</b>
+                <span className="flex-1" />
+                <span className="text-[11px] text-[var(--ink-3)]">{new Date(n.createdAt).toLocaleDateString("zh-CN")}</span>
+                <button onClick={() => { if (confirm("撤下这一期？")) removeNotice.mutate({ id: n.id }); }}
+                  className="text-[11.5px] text-[var(--vermilion)] underline underline-offset-2">撤下</button>
+              </div>
+              <p className="text-[12px] text-[var(--ink-3)] mt-1 line-clamp-2">{n.content}</p>
+            </PaperCard>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

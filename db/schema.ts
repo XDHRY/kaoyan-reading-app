@@ -10,6 +10,7 @@ import {
   boolean,
   json,
   uniqueIndex,
+  mediumtext,
   index,
 } from "drizzle-orm/mysql-core";
 
@@ -467,3 +468,65 @@ export const interactiveRecords = mysqlTable("interactive_records", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [index("idx_interactive_user").on(t.userId, t.kind, t.refId)]);
 export type InteractiveRecord = typeof interactiveRecords.$inferSelect;
+
+/** 用户工单（全站浮动反馈印的落点：截图/报错/位置自动归档） */
+export const tickets = mysqlTable("tickets", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  /** 分类：bug 报错 / suggest 建议 / question 疑问 / other 其他 */
+  kind: mysqlEnum("kind", ["bug", "suggest", "question", "other"]).notNull().default("bug"),
+  title: varchar("title", { length: 128 }).notNull(),
+  content: text("content").notNull(),
+  /** 自动捕获：提交时所在页面路径 */
+  pageUrl: varchar("page_url", { length: 255 }).notNull().default(""),
+  /** 用户补充的具体位置（可选） */
+  locationText: varchar("location_text", { length: 255 }).notNull().default(""),
+  /** 用户粘贴的报错内容（可选） */
+  errorText: text("error_text"),
+  /** 自动捕获：最近的前端控制台错误（最多 5 条） */
+  consoleErrors: json("console_errors").$type<{ msg: string; at: string }[]>(),
+  userAgent: varchar("user_agent", { length: 255 }).notNull().default(""),
+  viewport: varchar("viewport", { length: 32 }).notNull().default(""),
+  appVersion: varchar("app_version", { length: 32 }).notNull().default(""),
+  /** 状态流转：open 待处理 → processing 处理中 → resolved 已解决 → closed 已关闭 */
+  status: mysqlEnum("status", ["open", "processing", "resolved", "closed"]).notNull().default("open"),
+  /** 状态流转时间线（处理路线，用户可见） */
+  statusLog: json("status_log").$type<{ status: string; at: string; note?: string }[]>().notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
+}, (t) => [index("idx_ticket_user").on(t.userId, t.status)]);
+export type Ticket = typeof tickets.$inferSelect;
+
+/** 工单对话（用户追问 + 管理员回复，按时间排列） */
+export const ticketReplies = mysqlTable("ticket_replies", {
+  id: serial("id").primaryKey(),
+  ticketId: bigint("ticket_id", { mode: "number", unsigned: true }).notNull(),
+  authorId: bigint("author_id", { mode: "number", unsigned: true }).notNull(),
+  authorRole: mysqlEnum("author_role", ["user", "admin"]).notNull(),
+  authorName: varchar("author_name", { length: 64 }).notNull().default(""),
+  content: text("content").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("idx_ticket_reply").on(t.ticketId)]);
+export type TicketReply = typeof ticketReplies.$inferSelect;
+
+/** 工单截图附件（客户端压缩为 ≤400KB JPEG 后以 base64 落库，免文件系统依赖） */
+export const ticketAttachments = mysqlTable("ticket_attachments", {
+  id: serial("id").primaryKey(),
+  ticketId: bigint("ticket_id", { mode: "number", unsigned: true }).notNull(),
+  name: varchar("name", { length: 128 }).notNull().default(""),
+  mime: varchar("mime", { length: 32 }).notNull().default("image/jpeg"),
+  size: int("size").notNull().default(0),
+  dataBase64: mediumtext("data_base64").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("idx_ticket_attach").on(t.ticketId)]);
+export type TicketAttachment = typeof ticketAttachments.$inferSelect;
+
+/** 公告（每一期都留档，公告中心按期查看；发布时同步首页横幅设置） */
+export const announcements = mysqlTable("announcements", {
+  id: serial("id").primaryKey(),
+  title: varchar("title", { length: 128 }).notNull(),
+  content: text("content").notNull(),
+  authorName: varchar("author_name", { length: 64 }).notNull().default("掌门"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export type Announcement = typeof announcements.$inferSelect;
