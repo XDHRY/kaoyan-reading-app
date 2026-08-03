@@ -145,9 +145,18 @@ export const insightRouter = createRouter({
   errorTypeStats: privateQuery.query(async ({ ctx }) => {
     const db = getDb();
     const rows = await db
-      .select({ errorType: wrongItems.errorType, qType: wrongItems.qType, mastered: wrongItems.mastered })
+      .select({ errorType: wrongItems.errorType, qType: wrongItems.qType, mastered: wrongItems.mastered, createdAt: wrongItems.createdAt })
       .from(wrongItems)
       .where(eq(wrongItems.userId, ctx.user.id));
+    // 近 14 天每日新增（确定性统计，前端迷你趋势带用）
+    const days: { date: string; count: number }[] = [];
+    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(dayStart.getTime() - i * 86400000);
+      const key = `${d.getMonth() + 1}/${d.getDate()}`;
+      const next = d.getTime() + 86400000;
+      days.push({ date: key, count: rows.filter((r) => r.createdAt && new Date(r.createdAt).getTime() >= d.getTime() && new Date(r.createdAt).getTime() < next).length });
+    }
     const byError = new Map<string, number>();
     const byQType = new Map<string, { total: number; mastered: number }>();
     let undiagnosed = 0;
@@ -162,6 +171,7 @@ export const insightRouter = createRouter({
     return {
       total: rows.length,
       undiagnosed,
+      recent14Days: days,
       byErrorType: Object.entries(ERROR_TYPES).map(([k, v]) => ({
         errorType: k as ErrorTypeKey,
         zh: v.zh,

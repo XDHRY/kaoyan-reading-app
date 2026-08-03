@@ -29,6 +29,7 @@ interface WrongRow {
   hasAnalysis: boolean;
   insightStatus: string;
   nextReviewAt: string | Date | null;
+  createdAt: string | Date | null;
 }
 
 const ERROR_ZH: Record<string, string> = {
@@ -77,6 +78,7 @@ export default function WrongBookPage() {
   const [tab, setTab] = useState<"open" | "mastered">("open");
   const [typeFilter, setTypeFilter] = useState("");
   const [errorFilter, setErrorFilter] = useState("");
+  const [todayOnly, setTodayOnly] = useState(false);
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [result, setResult] = useState<Record<number, { ok: boolean; correctAnswer: string }>>({});
   const [analysisOpen, setAnalysisOpen] = useState<Record<number, boolean>>({});
@@ -101,11 +103,22 @@ export default function WrongBookPage() {
     { mastered: tab === "mastered" },
     { enabled: !!user },
   );
+  // 全量（不分掌握状态）仅用于顶部掌握度统计
+  const { data: allForStat } = trpc.wrong.list.useQuery({}, { enabled: !!user });
 
   const all = (data ?? []) as WrongRow[];
-  const rows = all.filter((r) => (!typeFilter || r.qType === typeFilter) && (!errorFilter || r.errorType === errorFilter));
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const todayCount = all.filter((r) => r.createdAt && new Date(r.createdAt) >= todayStart).length;
+  const rows = all.filter((r) =>
+    (!typeFilter || r.qType === typeFilter) &&
+    (!errorFilter || r.errorType === errorFilter) &&
+    (!todayOnly || (r.createdAt && new Date(r.createdAt) >= todayStart)),
+  );
   const types = Array.from(new Set(all.map((r) => r.qType)));
   const errorTypes = Array.from(new Set(all.map((r) => r.errorType).filter(Boolean)));
+  const statAll = (allForStat ?? []) as WrongRow[];
+  const masteredCount = statAll.filter((r) => r.mastered).length;
+  const masteryPct = statAll.length ? Math.round((masteredCount / statAll.length) * 100) : 0;
 
   const doRetry = async (id: number) => {
     const ans = picked[id];
@@ -124,6 +137,16 @@ export default function WrongBookPage() {
             <p className="text-[14px] text-[var(--ink-3)] mt-2">
               练习中做错的题自动入册。重练做对即盖「已掌握」印——错题不过夜。
             </p>
+            {statAll.length > 0 && (
+              <div className="mt-3 flex items-center gap-2">
+                <div className="w-[140px] h-[6px] border border-[var(--line)] rounded-[2px] overflow-hidden">
+                  <div className="h-full bg-[var(--bamboo)] transition-all" style={{ width: `${masteryPct}%` }} />
+                </div>
+                <span className="text-[12.5px] text-[var(--ink-3)]">
+                  已掌握 {masteredCount}/{statAll.length}（{masteryPct}%）
+                </span>
+              </div>
+            )}
           </div>
           <Seal size={72} seed="wrongbook" text="知错能改" center="改" />
         </div>
@@ -140,6 +163,12 @@ export default function WrongBookPage() {
           className={`px-4 py-1.5 text-[14px] border rounded-[2px] ${tab === "mastered" ? "border-[var(--bamboo)] text-[var(--bamboo)] font-bold" : "border-[var(--line)]"}`}
         >已掌握</button>
         <span className="w-px h-5 bg-[var(--line)] mx-1" />
+        {todayCount > 0 && (
+          <button
+            onClick={() => setTodayOnly((v) => !v)}
+            className={`px-3 py-1 text-[13px] border rounded-[2px] ${todayOnly ? "border-[var(--ink)] font-bold bg-[var(--paper-deep)]" : "border-[var(--line)]"}`}
+          >只看今日新增（{todayCount}）</button>
+        )}
         <button
           onClick={() => setTypeFilter("")}
           className={`px-3 py-1 text-[13px] border rounded-[2px] ${!typeFilter ? "border-[var(--ink)] font-bold" : "border-[var(--line)]"}`}

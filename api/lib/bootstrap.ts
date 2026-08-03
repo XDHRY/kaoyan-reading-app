@@ -94,13 +94,8 @@ async function migrateIdempotent(db: ReturnType<typeof getDb>, folder: string) {
         throw e;
       }
     }
-    await db.execute("INSERT INTO `__drizzle_migrations` (`hash`, `created_at`) VALUES (?, ?)", [
-      entry.tag,
-      entry.when,
-    ] as unknown as never[]).catch(async () => {
-      // 某些驱动版本不接受占位符参数化 bigint，退化为内联
-      await db.execute(`INSERT INTO \`__drizzle_migrations\` (\`hash\`, \`created_at\`) VALUES ('${entry.tag}', ${entry.when})`);
-    });
+    // 内联字面量（tag/when 均来自本地迁移 journal，非外部输入）
+    await db.execute(`INSERT INTO \`__drizzle_migrations\` (\`hash\`, \`created_at\`) VALUES ('${entry.tag}', ${entry.when})`);
     console.log(`[bootstrap] 迁移 ${entry.tag} 应用完成`);
   }
 }

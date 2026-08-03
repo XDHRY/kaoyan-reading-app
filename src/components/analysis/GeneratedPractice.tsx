@@ -9,6 +9,7 @@ import { PipelinePanel } from "@/components/pipeline/PipelinePanel";
 import { ArticleReader } from "./ArticleReader";
 import { StructureBlock } from "./StructureBlock";
 import { QuestionAnalysisBlock } from "./QuestionAnalysisBlock";
+import { RetroCard } from "./RetroCard";
 import { CollapsibleAnalysis } from "./CollapsibleAnalysis";
 import {
   QTYPE_ZH,
@@ -328,6 +329,11 @@ export function GeneratedPractice({ setId, payload }: Props) {
             </>
           )}
         </PaperCard>
+
+        {/* 复盘定制卷：仿真卷判分后同样可以趁热定制 */}
+        {done && Object.keys(verdicts).length > 0 && user && (
+          <RetroCard kind="generated" refId={setId} verdicts={verdicts} />
+        )}
       </div>
     </div>
   );

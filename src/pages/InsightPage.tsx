@@ -233,6 +233,28 @@ function OverviewTab() {
         </div>
       </PaperCard>
 
+      {stats.recent14Days?.some((d) => d.count > 0) && (
+        <PaperCard className="p-6">
+          <BrushTitle as="h2" className="text-[17px]">近 14 天错题热度</BrushTitle>
+          <p className="text-[12.5px] text-[var(--ink-3)] mt-2 mb-4">每日入册的错题数——热度下降，就是进步在发生。</p>
+          <div className="flex items-end gap-[5px] h-[64px]">
+            {stats.recent14Days.map((d) => {
+              const maxD = Math.max(1, ...stats.recent14Days.map((x) => x.count));
+              return (
+                <div key={d.date} className="flex-1 flex flex-col items-center justify-end gap-1" title={`${d.date} · ${d.count} 题`}>
+                  {d.count > 0 && <span className="text-[10px] font-bold text-[var(--vermilion)]">{d.count}</span>}
+                  <div
+                    className={`w-full rounded-[2px] ${d.count > 0 ? "bg-[var(--vermilion)]/60" : "bg-[var(--line)]/50"}`}
+                    style={{ height: `${Math.max(6, (d.count / maxD) * 44)}px` }}
+                  />
+                  <span className="text-[9.5px] text-[var(--ink-3)] whitespace-nowrap">{d.date}</span>
+                </div>
+              );
+            })}
+          </div>
+        </PaperCard>
+      )}
+
       <PaperCard className="p-6">
         <BrushTitle as="h2" className="text-[17px]">题型掌握度</BrushTitle>
         <div className="grid sm:grid-cols-2 gap-x-6 mt-4 divide-y sm:divide-y-0 divide-[var(--line)]">

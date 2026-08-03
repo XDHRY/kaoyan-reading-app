@@ -61,6 +61,8 @@ function CoachNote({ label, text, tone = "ink" }: { label: string; text?: string
 }
 
 /** 单题完整解析（真题/生成题通用）：审题 3Q → 定位 → 解题 → 方法应用卡 → 交叉验证旗标 */
+const isChoice = (v: unknown): v is "A" | "B" | "C" | "D" => v === "A" || v === "B" || v === "C" || v === "D";
+
 export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem, crosscheck, clauseMap, officialAnswer, myAnswer, kind, refId }: Props) {
   const qa = qAnalysis.find((x) => x.qNo === qNo);
   const lc = locateResult.find((x) => x.qNo === qNo);
@@ -212,8 +214,8 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
         )}
 
         {/* 模块A：AI 与官方差异分析 */}
-        {showDiff && (
-          <DiffAnalysisBlock kind={kind!} refId={refId!} qNo={qNo} aiAnswer={solvedItem.answer} officialAnswer={officialAnswer!} aiReasoning={solvedItem.reasoning} />
+        {showDiff && isChoice(solvedItem.answer) && isChoice(officialAnswer) && (
+          <DiffAnalysisBlock kind={kind!} refId={refId!} qNo={qNo} aiAnswer={solvedItem.answer} officialAnswer={officialAnswer} aiReasoning={solvedItem.reasoning} />
         )}
 
         {/* 方法应用卡 */}

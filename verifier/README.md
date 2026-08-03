@@ -16,3 +16,8 @@
 - 位置：verifier/v2/CRITERIA.md
 - 新增度量：首屏秒开(≤4s)/listen先于bootstrap/API悬挂上限15s/端口独占
 - 触发：用户反馈预览"卡卡的进不去"；根因=bootstrap阻塞listen+vite抢占端口
+
+## v3 — 2026-08-03
+- 位置：verifier/v3/CRITERIA.md
+- 度量：F1 复盘定制卷(5条)/F2 参与式解题(4条)/F3 增强(2条) + 不回退红线
+- 与 v2 差异：从"可用性"转向"新功能验收"；保留 v1/v2 全部既有度量

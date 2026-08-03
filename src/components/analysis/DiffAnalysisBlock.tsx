@@ -6,8 +6,8 @@ interface Props {
   kind: "exam" | "generated";
   refId: number;
   qNo: number;
-  aiAnswer: string;
-  officialAnswer: string;
+  aiAnswer: "A" | "B" | "C" | "D";
+  officialAnswer: "A" | "B" | "C" | "D";
   aiReasoning?: string;
 }
 

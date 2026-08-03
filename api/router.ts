@@ -9,6 +9,8 @@ import { adminRouter } from "./adminRouter";
 import { insightRouter } from "./insightRouter";
 import { essayRouter } from "./essayRouter";
 import { exportRouter } from "./exportRouter";
+import { retroRouter } from "./retroRouter";
+import { interactiveRouter } from "./interactiveRouter";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -26,6 +28,8 @@ export const appRouter = createRouter({
   insight: insightRouter,
   essay: essayRouter,
   export: exportRouter,
+  retro: retroRouter,
+  interactive: interactiveRouter,
 });
 
 export type AppRouter = typeof appRouter;

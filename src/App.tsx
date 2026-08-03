@@ -13,6 +13,7 @@ import PracticePage from "@/pages/PracticePage";
 import SettingsPage from "@/pages/SettingsPage";
 import PromptsPage from "@/pages/PromptsPage";
 import GeneratePage from "@/pages/GeneratePage";
+import InteractivePage from "@/pages/InteractivePage";
 import GuidePage from "@/pages/GuidePage";
 import WrongBookPage from "@/pages/WrongBookPage";
 import VocabPage from "@/pages/VocabPage";
@@ -46,6 +47,8 @@ export default function App() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/prompts" element={<PromptsPage />} />
             <Route path="/generate" element={<GeneratePage />} />
+            <Route path="/generate/set/:id" element={<GeneratePage />} />
+            <Route path="/interactive/:kind/:id" element={<InteractivePage />} />
             <Route path="/guide" element={<GuidePage />} />
             <Route path="/me" element={<MePage />} />
             <Route path="/admin" element={<AdminPage />} />

@@ -8,6 +8,7 @@ import { buildMethodContext } from "./lib/methodKnowledge";
 import { runPipelineJob } from "./lib/pipelineRunner";
 import { loadContent, normalizeGenerated, chatJson, promptOf, officialOf, passageTextOf } from "./lib/agentCore";
 import { ERROR_TYPES } from "@contracts/constants";
+import { rateLimit } from "./lib/rate";
 
 /** 错因六分法合法键集合（差异分析 rootCause 的校验口径，与 insightRouter 一致） */
 const VALID_ROOT_CAUSES = new Set(Object.keys(ERROR_TYPES));
@@ -52,16 +53,7 @@ const HEARTBEAT_MS = 10 * 60 * 1000;
 const isAlive = (job: { status: string; updatedAt: Date }) =>
   job.status === "running" && Date.now() - job.updatedAt.getTime() < HEARTBEAT_MS;
 
-/** 轻量限速：每用户每类 LLM 入口 20 次/分钟（内存滑动窗口；解析流水线一次只占 1 次） */
-const rateBuckets = new Map<string, number[]>();
-function rateLimit(userId: number, bucket: string, max = 20) {
-  const key = `${userId}:${bucket}`;
-  const now = Date.now();
-  const arr = (rateBuckets.get(key) ?? []).filter((t) => now - t < 60_000);
-  if (arr.length >= max) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "操作太频繁，请稍候再试" });
-  arr.push(now);
-  rateBuckets.set(key, arr);
-}
+// 限速器已抽到 api/lib/rate.ts（retro/interactive 等路由共用）
 
 
 

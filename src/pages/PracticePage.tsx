@@ -13,6 +13,7 @@ import { PipelinePanel } from "@/components/pipeline/PipelinePanel";
 import { ArticleReader } from "@/components/analysis/ArticleReader";
 import { StructureBlock } from "@/components/analysis/StructureBlock";
 import { QuestionAnalysisBlock } from "@/components/analysis/QuestionAnalysisBlock";
+import { RetroCard } from "@/components/analysis/RetroCard";
 import { CollapsibleAnalysis } from "@/components/analysis/CollapsibleAnalysis";
 import {
   QTYPE_ZH,
@@ -217,6 +218,14 @@ export default function PracticePage() {
         <div className="flex items-center gap-3 text-[13px] text-[var(--ink-3)]">
           <StatusDot ok={passage.verifyStatus === "verified"} warn={passage.verifyStatus !== "verified"} />
           {passage.verifyStatus === "verified" ? "双源校验一致" : "单源语料"}
+          {user && (
+            <Link
+              to={`/interactive/exam/${passageId}`}
+              className="px-3 py-1.5 bg-[var(--bamboo)] text-[var(--paper)] rounded-[2px] text-[13px] font-bold print-shadow hover:opacity-90"
+            >
+              跟我练 · 逐题走步
+            </Link>
+          )}
           <button
             onClick={() => setHistoryOpen(!historyOpen)}
             className="px-3 py-1.5 border border-[var(--line)] rounded-[2px] text-[13px] hover:border-[var(--ink-2)] text-[var(--ink-2)]"
@@ -508,6 +517,11 @@ export default function PracticePage() {
               </>
               )}
             </PaperCard>
+
+            {/* 复盘定制卷：判分后基于错因+AI诊断+自评生成一整套新卷 */}
+            {done && Object.keys(verdicts).length > 0 && user && (
+              <RetroCard kind="exam" refId={passageId} verdicts={verdicts} />
+            )}
           </div>
         </div>
       </div>

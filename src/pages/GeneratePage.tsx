@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useParams, Link } from "react-router";
+import { useUser } from "@/hooks/useUser";
 import { trpc } from "@/providers/trpc";
 import { BrushTitle, InkReveal, PaperCard } from "@/components/ink/decor";
 import { Seal } from "@/components/ink/Seal";
@@ -7,10 +9,21 @@ import { Q_TYPES } from "@contracts/types";
 
 export default function GeneratePage() {
   const utils = trpc.useUtils();
+  const { id: paramId } = useParams();
   const [topic, setTopic] = useState("");
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">("medium");
   const [focus, setFocus] = useState<string[]>([]);
   const [view, setView] = useState<{ id: number; payload: GeneratedPayload } | null>(null);
+  const { user } = useUser();
+
+  // 直链打开某套生成题（复盘定制卷的落点）：/generate/set/:id
+  useEffect(() => {
+    const id = Number(paramId);
+    if (!id || view?.id === id) return;
+    void utils.client.agent.generatedDetail.query({ id }).then((r) => {
+      if (r) setView({ id: r.id, payload: r.payload as GeneratedPayload });
+    }).catch(() => {});
+  }, [paramId, utils.client, view?.id]);
 
   const { data: list } = trpc.agent.generatedList.useQuery();
   const generate = trpc.agent.generate.useMutation({
@@ -111,6 +124,16 @@ export default function GeneratePage() {
           )}
           {view && !generate.isPending && (
             <InkReveal key={view.id}>
+              {user && (
+                <div className="mb-4 flex justify-end">
+                  <Link
+                    to={`/interactive/generated/${view.id}`}
+                    className="inline-block px-4 py-2 bg-[var(--bamboo)] text-[var(--paper)] rounded-[2px] text-[13px] font-bold hover:opacity-85 transition-opacity"
+                  >
+                    跟我练 · 逐题走步
+                  </Link>
+                </div>
+              )}
               <GeneratedPractice setId={view.id} payload={view.payload} />
             </InkReveal>
           )}

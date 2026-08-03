@@ -427,3 +427,43 @@ export const userMaterials = mysqlTable("user_materials", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [index("idx_materials_user").on(t.userId)]);
 export type UserMaterial = typeof userMaterials.$inferSelect;
+
+/** 复盘定制卷（交卷后由"错因+AI诊断+自评"三件套定制的仿真题） */
+export const retroSets = mysqlTable("retro_sets", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  /** 来源练习记录 */
+  recordId: bigint("record_id", { mode: "number", unsigned: true }).notNull(),
+  /** 自评内容哈希（自评变了允许再生成一次） */
+  noteHash: varchar("note_hash", { length: 32 }).notNull().default(""),
+  /** 学生自评原文（可空） */
+  selfNote: text("self_note"),
+  /** 生成时聚合的错因上下文快照（可复查生成依据） */
+  context: json("context").$type<Record<string, unknown>>().notNull(),
+  /** 产出的 generatedSet id */
+  generatedId: bigint("generated_id", { mode: "number", unsigned: true }).notNull(),
+  modelUsed: varchar("model_used", { length: 128 }).notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("idx_retro_user").on(t.userId, t.recordId)]);
+export type RetroSet = typeof retroSets.$inferSelect;
+
+/** 参与式解题（跟我练）成果记录 */
+export const interactiveRecords = mysqlTable("interactive_records", {
+  id: serial("id").primaryKey(),
+  userId: bigint("user_id", { mode: "number", unsigned: true }).notNull(),
+  kind: mysqlEnum("kind", ["exam", "generated"]).notNull().default("exam"),
+  refId: bigint("ref_id", { mode: "number", unsigned: true }).notNull(),
+  qNo: int("q_no").notNull(),
+  /** 学生判的题型 */
+  myQType: varchar("my_q_type", { length: 32 }).notNull().default(""),
+  /** 学生选的定位段落（可空=没选） */
+  myParaNo: int("my_para_no"),
+  myAnswer: varchar("my_answer", { length: 1 }).notNull(),
+  myReflection: text("my_reflection"),
+  /** 最终对错（以官方答案为准） */
+  correct: boolean("correct").notNull(),
+  /** 逐步得分 {question, locate, solve} */
+  stepScore: json("step_score").$type<{ question: boolean; locate: boolean; solve: boolean }>().notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("idx_interactive_user").on(t.userId, t.kind, t.refId)]);
+export type InteractiveRecord = typeof interactiveRecords.$inferSelect;
