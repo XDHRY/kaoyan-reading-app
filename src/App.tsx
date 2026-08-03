@@ -15,6 +15,7 @@ import PromptsPage from "@/pages/PromptsPage";
 import GeneratePage from "@/pages/GeneratePage";
 import InteractivePage from "@/pages/InteractivePage";
 import GuidePage from "@/pages/GuidePage";
+import ManualPage from "@/pages/ManualPage";
 import WrongBookPage from "@/pages/WrongBookPage";
 import VocabPage from "@/pages/VocabPage";
 import StatsPage from "@/pages/StatsPage";
@@ -50,6 +51,7 @@ export default function App() {
             <Route path="/generate/set/:id" element={<GeneratePage />} />
             <Route path="/interactive/:kind/:id" element={<InteractivePage />} />
             <Route path="/guide" element={<GuidePage />} />
+            <Route path="/manual" element={<ManualPage />} />
             <Route path="/me" element={<MePage />} />
             <Route path="/admin" element={<AdminPage />} />
             <Route path="/insight" element={<InsightPage />} />

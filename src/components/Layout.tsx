@@ -20,6 +20,7 @@ const NAV = [
   { to: "/history", label: "档案" },
   { to: "/generate", label: "AI 出题" },
   { to: "/guide", label: "指南" },
+  { to: "/manual", label: "手册" },
   { to: "/settings", label: "设置" },
 ];
 
