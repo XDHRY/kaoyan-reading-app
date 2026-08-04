@@ -29,8 +29,12 @@ export type QAItem = {
 export type LocateItem = {
   qNo: number;
   paraNo?: number | string;
+  /** v5.8：跨段定位段号数组；主旨题为全篇段号 */
+  paraNos?: number[];
   sentence?: string;
   sentenceZh?: string;
+  /** v5.8：题干定位词与原文对应词的逐对铁证 */
+  matchedTerms?: { stem: string; text: string }[];
   scope?: string;
   rewriteForm?: string;
   howFound?: string;
@@ -41,6 +45,10 @@ export type SolveItem = {
   answer: string;
   answerFeature?: string;
   answerZh?: string;
+  /** v5.8：定位句中文复述（名师逻辑链第一步） */
+  locateParaphrase?: string;
+  /** v5.8：定位句→答案的逻辑链 */
+  logicChain?: string;
   evidence?: string;
   evidenceZh?: string;
   evidenceMap?: string;

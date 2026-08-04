@@ -6,7 +6,7 @@ import { getDb } from "./queries/connection";
 import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs, siteSettings, answerDiffs } from "@db/schema";
 import { buildMethodContext } from "./lib/methodKnowledge";
 import { runPipelineJob } from "./lib/pipelineRunner";
-import { loadContent, normalizeGenerated, chatJson, promptOf, officialOf, passageTextOf, extractItems } from "./lib/agentCore";
+import { loadContent, normalizeGenerated, chatJson, promptOf, officialOf, passageTextOf, extractItems, buildLocateContext, FALLBACK_PROMPTS } from "./lib/agentCore";
 import { ERROR_TYPES } from "@contracts/constants";
 import { rateLimit } from "./lib/rate";
 
@@ -69,39 +69,7 @@ async function loadPassage(id: number) {
   return { passage, questions: qs };
 }
 
-const FALLBACK_PROMPTS: Record<string, string> = {
-  agent_structure: `你是考研英语阅读的结构分析师。任务：分析给定考研英语一阅读文章的行文结构与写作思路。
-输出 JSON：{
-  "pattern": "篇章模式（对比论证/举例论证/原因分析/引用论证之一，附中文解释）",
-  "gist": "全文主旨一句话（中文）",
-  "paragraphs": [{"no": 段落号, "role": "该段在全文中的作用（中文）", "topic": "该段主旨（中文）", "keySentence": "段落主旨句原文"}],
-  "logicFlow": "段落之间的逻辑推进（中文，200字内）"
-}
-规则：所有英文术语必须附中文翻译，如 transition（转折）。`,
-  agent_question: `你是考研英语阅读的审题官。任务：对每道题执行"读题3Q"——Q1判题型（依据题型标志词）、Q2翻译题干（题目问什么）、Q3确定定位词（3排除原则：排除题型标志词、虚词、提问部分；时间/数字/人名/地名/组织保留）。
-题型只从八种中选：example（例证题）/attitude（态度题）/vocab（语义题）/cause（因果题）/viewpoint（观点题）/detail（细节题）/infer（推断题）/main（主旨题）。
-输出 JSON：{"items": [{"qNo": 题号, "qType": "八选一英文标识", "qTypeZh": "中文题型名", "marker": "题型标志词原文", "stemZh": "题干汉语翻译", "locators": ["定位词"], "reasoning": "判定依据（中文，80字内）"}]}`,
-  agent_locator: `你是考研英语阅读的定位官。任务：根据审题结果在原文中定位。
-原则：题文同序；以句子为单位找定位词；定位词有四种改写（同根改写/同义改写/全拼缩写/同类改写）。
-按题型固定解题范围：例证题看例子范围前后句；语义题看定位句及线索句；观点题看人物引言；因果题看因果所在句；态度题看定位句或N+1句；细节题本句优先；主旨题看N+1句（各段首句+末段尾句）。
-输出 JSON：{"items": [{"qNo": 题号, "paraNo": 定位段落号, "sentence": "定位句原文", "sentenceZh": "定位句汉语翻译", "scope": "最大解题范围说明（中文）", "rewriteForm": "定位词改写形式"}]}`,
-  agent_solver: `你是考研英语阅读的解题官。任务：在解题范围内对比四个选项，给出答案。
-方法：先用易错对比点（因果/否定/时间/比较级/最高级/方向趋势/情感正负/静动态/人物身份/金钱线索）排除；再用成分优先级（主语＞谓语＞宾语＞修饰）比对。
-正确项特征优先级：同义改写＞概括总结＞逻辑反向＞中心主旨词保底。
-错误项类型：正反混淆/偷换概念/答非所问/无中生有/过于绝对。
-每题必须注明你应用了知识库中的哪些方法条款："methodRefs": [{"clauseId": "条款标识（知识库中〔〕内的ID，如 O-wrong-reverse、L-turn、T-example-solve）", "title": "条款名", "applied": "本题如何应用该条款（中文，40字内）"}]，至少 1 条、至多 3 条，必须真实对应你的解题过程。
-输出 JSON：{"items": [{"qNo": 题号, "answer": "A/B/C/D", "answerFeature": "正确项特征（同义改写等）", "answerZh": "正确选项汉语翻译", "evidence": "原文证据句", "evidenceZh": "证据句汉语翻译", "methodRefs": [{"clauseId": "", "title": "", "applied": ""}], "options": [{"label": "A", "verdict": "对/错", "flawType": "错误类型或空", "analysis": "逐项分析（中文，60字内）"}], "reasoning": "解题完整思路（中文，150字内）"}]}`,
-  agent_reviewer: `你是考研英语阅读的校验官。任务：复核审题、定位、解题三个环节。
-检查点：1) 题型判定是否符合标志词；2) 定位句是否与题干真正对应、范围是否符合题型规则；3) 答案在原文是否有明确证据；4) 干扰项分析是否成立；5) 中文讲解部分零基础小白能否看懂。
-注意：定位词、题型标志词、定位句本身必须是英文原文，这是规则，不得以此为由打回。只有"讲解性文字"里的英文术语才要求附中文翻译。
-输出 JSON：{"pass": true或false, "issues": [{"qNo": 题号或0, "stage": "question/locate/solve", "problem": "问题描述", "fix": "修正建议"}], "comment": "总评（中文，100字内）"}
-标准严格：证据不足、方法用错、小白看不懂，都必须打回。`,
-  agent_generator: `你是考研英语阅读的命题官。任务：仿考研英语一阅读风格命题。
-要求：文章450词左右，题材风格贴近真题（社会科学/科技/经济/文化评论），论证结构清晰；5道题覆盖至少3种题型；干扰项按真题套路设计（正反混淆/偷换概念/答非所问/无中生有/过于绝对）。
-输出 JSON：{"title": "话题（中文）", "paragraphs": ["段落1", "..."], "questions": [{"qNo": 1, "stem": "题干", "qType": "题型英文标识", "options": ["A...", "B...", "C...", "D..."], "answer": "A", "design": "出题思路与干扰项设计说明（中文）"}], "glossary": [{"en": "重点单词", "zh": "汉语翻译"}]}
-规则：glossary 必须覆盖文中全部超纲词，全部英汉对照。`,
-};
-
+// 提示词统一收口到 agentCore.FALLBACK_PROMPTS（单一事实源，两处路由共用）
 const MAX_RETRY = 2;
 
 export const agentRouter = createRouter({
@@ -116,7 +84,7 @@ export const agentRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      rateLimit(ctx.user.id, "pipeline", 10);
+      rateLimit(ctx.user.id, "pipeline", 30);
       const running = await db.query.pipelineJobs.findFirst({
         where: and(
           eq(pipelineJobs.userId, ctx.user.id),
@@ -133,6 +101,17 @@ export const agentRouter = createRouter({
           .set({ status: "error", errorMsg: "任务心跳超时（可能服务重启或上游卡死），已自动终止，可重试续跑" })
           .where(eq(pipelineJobs.id, running.id));
       }
+      // 暂停中的同内容任务：直接交还前端（用户可「继续」续跑，不会另起新任务重复扣额度）
+      const paused = await db.query.pipelineJobs.findFirst({
+        where: and(
+          eq(pipelineJobs.userId, ctx.user.id),
+          eq(pipelineJobs.kind, input.kind),
+          eq(pipelineJobs.refId, input.refId),
+          eq(pipelineJobs.status, "paused"),
+        ),
+        orderBy: desc(pipelineJobs.id),
+      });
+      if (paused) return { jobId: paused.id, reused: true };
       const [{ id }] = await db
         .insert(pipelineJobs)
         .values({
@@ -148,7 +127,7 @@ export const agentRouter = createRouter({
       return { jobId: id, reused: false };
     }),
 
-  /** 轮询任务状态（本人或管理员可见） */
+  /** 轮询任务状态（本人或管理员可见）。僵尸 running 在此就地终审判 error：前端永远不会无限空转 */
   pipelineStatus: privateQuery.input(z.object({ id: z.number() })).query(async ({ ctx, input }) => {
     const db = getDb();
     const job = await db.query.pipelineJobs.findFirst({ where: eq(pipelineJobs.id, input.id) });
@@ -156,10 +135,17 @@ export const agentRouter = createRouter({
     if (job.userId !== ctx.user.id && ctx.user.role !== "admin") {
       throw new TRPCError({ code: "FORBIDDEN", message: "无权查看该任务" });
     }
+    if (job.status === "running" && !isAlive(job)) {
+      await db
+        .update(pipelineJobs)
+        .set({ status: "error", errorMsg: "任务心跳超时（可能服务重启或上游卡死），已自动终止，可重试续跑" })
+        .where(eq(pipelineJobs.id, job.id));
+      return { ...job, status: "error" as const, errorMsg: "任务心跳超时（可能服务重启或上游卡死），已自动终止，可重试续跑" };
+    }
     return job;
   }),
 
-  /** 查找本人在某内容上的最新任务（页面刷新/切换后恢复解析进度用） */
+  /** 查找本人在某内容上的最新任务（页面刷新/切换后恢复解析进度用；僵尸任务先自动终结再返回） */
   activeJob: privateQuery
     .input(z.object({ kind: z.enum(["exam", "generated"]).default("exam"), refId: z.number() }))
     .query(async ({ ctx, input }) => {
@@ -173,6 +159,13 @@ export const agentRouter = createRouter({
         orderBy: desc(pipelineJobs.id),
       });
       if (!job) return null;
+      if (job.status === "running" && !isAlive(job)) {
+        await db
+          .update(pipelineJobs)
+          .set({ status: "error", errorMsg: "任务心跳超时（可能服务重启或上游卡死），已自动终止，可重试续跑" })
+          .where(eq(pipelineJobs.id, job.id));
+        return { id: job.id, status: "error" as const };
+      }
       return { id: job.id, status: job.status };
     }),
 
@@ -263,6 +256,67 @@ export const agentRouter = createRouter({
     return { ok: true };
   }),
 
+  /** 暂停：活任务 → paused。执行器在下一个阶段检查点安静退出，已完成产物全部保留 */
+  pausePipeline: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const db = getDb();
+    const job = await db.query.pipelineJobs.findFirst({ where: eq(pipelineJobs.id, input.id) });
+    if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "任务不存在" });
+    if (job.userId !== ctx.user.id && ctx.user.role !== "admin") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该任务" });
+    }
+    if (job.status !== "running") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "只有进行中的任务才能暂停" });
+    }
+    if (!isAlive(job)) {
+      // 僵尸不可暂停：直接按心跳超时终结，让前端落到可重试的失败态
+      await db
+        .update(pipelineJobs)
+        .set({ status: "error", errorMsg: "任务心跳超时（可能服务重启或上游卡死），已自动终止，可重试续跑" })
+        .where(eq(pipelineJobs.id, job.id));
+      throw new TRPCError({ code: "BAD_REQUEST", message: "任务已卡死，已帮你终止——请用断点重试" });
+    }
+    await db.update(pipelineJobs).set({ status: "paused" }).where(eq(pipelineJobs.id, job.id));
+    return { ok: true };
+  }),
+
+  /** 继续：paused → running（断点续跑，与重试同一执行路径） */
+  resumePipeline: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const db = getDb();
+    const job = await db.query.pipelineJobs.findFirst({ where: eq(pipelineJobs.id, input.id) });
+    if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "任务不存在" });
+    if (job.userId !== ctx.user.id && ctx.user.role !== "admin") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该任务" });
+    }
+    if (job.status !== "paused") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "只有已暂停的任务才能继续" });
+    }
+    const stages = job.stages.map((s) => (s.status === "running" ? { ...s, status: "pending" as const } : s));
+    await db.update(pipelineJobs).set({ status: "running", errorMsg: "", stages }).where(eq(pipelineJobs.id, job.id));
+    void runPipelineJob(job.id);
+    return { ok: true };
+  }),
+
+  /** 停止：running/paused → cancelled（执行器下一检查点识别即终止；产物保留可断点重试） */
+  cancelPipeline: privateQuery.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const db = getDb();
+    const job = await db.query.pipelineJobs.findFirst({ where: eq(pipelineJobs.id, input.id) });
+    if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "任务不存在" });
+    if (job.userId !== ctx.user.id && ctx.user.role !== "admin") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该任务" });
+    }
+    if (job.status !== "running" && job.status !== "paused") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "任务已结束，无需停止" });
+    }
+    const stages = job.stages.map((s) =>
+      s.status === "running" ? { ...s, status: "error" as const, error: "已停止" } : s,
+    );
+    await db
+      .update(pipelineJobs)
+      .set({ status: "cancelled", errorMsg: "已被用户停止，可从断点重试", stages })
+      .where(eq(pipelineJobs.id, job.id));
+    return { ok: true };
+  }),
+
   /** A1 结构分析 */
   analyzeStructure: privateQuery
     .input(z.object({ passageId: z.number() }))
@@ -344,7 +398,8 @@ export const agentRouter = createRouter({
       const qText = qs
         .map((q) => `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`)
         .join("\n\n");
-      const baseUser = `文章：\n${passageText(passage)}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(input.questionAnalysis)}\n\n定位结果：\n${JSON.stringify(input.locateResult)}`;
+      const locateCtx = buildLocateContext(passage.paragraphs, input.locateResult);
+      const baseUser = `文章：\n${passageText(passage)}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(input.questionAnalysis)}\n\n定位结果：\n${JSON.stringify(input.locateResult)}\n\n定位与上下文窗口（判断词义/指代/态度必须参考）：\n${locateCtx}`;
 
       let solveData: { items: unknown[] } | null = null;
       let reviewData: Record<string, unknown> = { pass: true, issues: [], comment: "" };
@@ -603,6 +658,58 @@ export const agentRouter = createRouter({
     const wrongs = await db.select().from(wrongItems).where(eq(wrongItems.userId, userId));
     const wrongOpen = wrongs.filter((w) => !w.mastered).length;
 
+    // —— 分源统计：真题 / AI 生题 独立评估（主模块=上方综合，子模块=两者各自）——
+    const genSetIds = [...new Set(records.filter((r) => r.source === "generated").map((r) => r.passageId))];
+    const genSetRows = genSetIds.length
+      ? await db.select().from(generatedSets).where(inArray(generatedSets.id, genSetIds))
+      : [];
+    // 生成题题型映射：`${setId}:${qNo}` → qType（生成题 verdicts 键为 g{qNo}）
+    const genQType = new Map<string, string>();
+    for (const s of genSetRows) {
+      const p = normalizeGenerated(s.payload as Record<string, unknown>);
+      for (const q of (p.questions ?? []) as { qNo: number; qType?: string }[]) {
+        genQType.set(`${s.id}:${q.qNo}`, q.qType ?? "unknown");
+      }
+    }
+    const sourceAgg = (src: "exam" | "generated") => {
+      const recs = records.filter((r) => r.source === src);
+      let c = 0, t = 0, c7 = 0, t7 = 0, dur = 0;
+      const tAgg = new Map<string, { c: number; t: number }>();
+      const now = Date.now();
+      for (const r of recs) {
+        dur += r.durationSec ?? 0;
+        if (!r.verdicts) continue;
+        const recent = now - r.createdAt.getTime() < 7 * 86400000;
+        for (const [k, v] of Object.entries(r.verdicts)) {
+          t++; if (v) c++;
+          if (recent) { t7++; if (v) c7++; }
+          const qt =
+            src === "exam"
+              ? (qTypeById.get(Number(k)) ?? "unknown")
+              : (genQType.get(`${r.passageId}:${k.replace(/^g/, "")}`) ?? "unknown");
+          if (!tAgg.has(qt)) tAgg.set(qt, { c: 0, t: 0 });
+          const a = tAgg.get(qt)!;
+          a.t++; if (v) a.c++;
+        }
+      }
+      return {
+        sessions: recs.length,
+        passages: new Set(recs.map((r) => r.passageId)).size,
+        questions: t,
+        correct: c,
+        accuracy: t > 0 ? Math.round((c / t) * 100) : 0,
+        recent7dAccuracy: t7 > 0 ? Math.round((c7 / t7) * 100) : null,
+        recent7dQuestions: t7,
+        minutes: Math.round(dur / 60),
+        byType: Array.from(tAgg.entries()).map(([qType, a]) => ({
+          qType,
+          total: a.t,
+          accuracy: a.t > 0 ? Math.round((a.c / a.t) * 100) : 0,
+        })),
+      };
+    };
+    const bySource = { exam: sourceAgg("exam"), generated: sourceAgg("generated") };
+
     return {
       totalPassages: allPassages.length,
       donePassages: doneSet.size,
@@ -616,6 +723,7 @@ export const agentRouter = createRouter({
       calendar,
       byType,
       byYear,
+      bySource,
       wrongOpen,
       wrongTotal: wrongs.length,
     };

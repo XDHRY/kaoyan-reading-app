@@ -54,7 +54,7 @@ export default function PracticePage() {
   const savedJobRef = useRef<number | null>(null);
   const draftKey = `ky_draft_exam_${passageId}`;
 
-  const { job, start, retry, reset, starting, retrying, now } = usePipelineJob("exam", passageId);
+  const { job, start, retry, pause, resume, cancel, reset, starting, retrying, pausing, resuming, cancelling, now } = usePipelineJob("exam", passageId);
 
   const saveResult = trpc.agent.saveResult.useMutation();
   const { data: clauseRows } = trpc.method.clauses.useQuery(undefined, { staleTime: Infinity });
@@ -452,10 +452,17 @@ export default function PracticePage() {
                 now={now}
                 starting={starting}
                 retrying={retrying}
+                pausing={pausing}
+                resuming={resuming}
+                cancelling={cancelling}
                 canSubmit={allAnswered && !!user}
                 remaining={questions.length - Object.keys(answers).length}
                 onStart={() => { startTimeRef.current = Date.now(); void start(answers); }}
                 onRetry={() => void retry()}
+                onPause={() => void pause()}
+                onResume={() => void resume()}
+                onCancel={() => { if (confirm("停止本次解析？已完成的阶段会保留，之后可断点重试。")) void cancel(); }}
+                onClose={reset}
                 doneSlot={
                   done ? (
                     <div>

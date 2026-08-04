@@ -15,6 +15,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+interface SrcRow {
+  sessions: number;
+  questions: number;
+  correct: number;
+  accuracy: number;
+  recent7dAccuracy: number | null;
+  recent7dQuestions: number;
+}
+
 function Msg({ err, ok }: { err: string; ok: string }) {
   if (err) return <div className="text-[13px] text-[var(--vermilion)] mt-2">{err}</div>;
   if (ok) return <div className="text-[13px] text-[var(--jade,#2f7d5a)] mt-2">{ok}</div>;
@@ -157,7 +166,7 @@ export default function MePage() {
         </div>
       </div>
 
-      {/* 数据概览 */}
+      {/* 数据概览（主模块：真题+AI 生题综合） */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {statCards.map((s) => (
           <div key={s.label} className="ink-card p-4 text-center">
@@ -166,6 +175,37 @@ export default function MePage() {
           </div>
         ))}
       </div>
+
+      {/* 分源评估：真题 / AI 生题 两个子模块 */}
+      {(stats as { bySource?: { exam: SrcRow; generated: SrcRow } } | undefined)?.bySource && (
+        <div className="grid grid-cols-2 gap-3">
+          {(
+            [
+              ["真题", (stats as unknown as { bySource: { exam: SrcRow } }).bySource.exam],
+              ["AI 生题", (stats as unknown as { bySource: { generated: SrcRow } }).bySource.generated],
+            ] as [string, SrcRow][]
+          ).map(([label, s]) => (
+            <div key={label} className="ink-card p-4">
+              <div className="meta-label mb-2">{label}正确率</div>
+              {s.sessions === 0 ? (
+                <p className="text-[12.5px] text-[var(--ink-3)]">尚无交卷记录</p>
+              ) : (
+                <>
+                  <div className="text-[24px] font-bold font-['Georgia']">
+                    {s.accuracy}%
+                    <span className="text-[12.5px] font-normal text-[var(--ink-3)] ml-2">
+                      {s.correct}/{s.questions} 题 · {s.sessions} 次交卷
+                    </span>
+                  </div>
+                  <div className="text-[12px] text-[var(--ink-3)] mt-1">
+                    近 7 天 {s.recent7dAccuracy === null ? "无判分" : `${s.recent7dAccuracy}%（${s.recent7dQuestions} 题）`}
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* 资料 */}
       <Section title="名号与印">

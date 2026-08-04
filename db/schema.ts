@@ -50,7 +50,7 @@ export const pipelineJobs = mysqlTable("pipeline_jobs", {
   kind: mysqlEnum("kind", ["exam", "generated"]).notNull().default("exam"),
   /** 真题 passageId 或生成题 generatedSetId */
   refId: bigint("ref_id", { mode: "number", unsigned: true }).notNull(),
-  status: mysqlEnum("status", ["running", "done", "error"]).notNull().default("running"),
+  status: mysqlEnum("status", ["running", "paused", "done", "error", "cancelled"]).notNull().default("running"),
   /** 当前阶段：structure/question/locate/solve/crosscheck/done */
   stage: varchar("stage", { length: 20 }).notNull().default(""),
   /** 各阶段记录 [{stage,status,elapsedMs,error?}] */

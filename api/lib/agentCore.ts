@@ -141,29 +141,39 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
 2. marker 不许为空：题干没有明显题型标志词时，写"无标志词（仅凭提问对象判定）"；
 3. reasoning 不许只写"含indicated所以是推断题"，必须说明这种题型在考场上意味着什么（回原文哪里、用什么方法）；
 4. 每题的 pitfall 必须具体到这道题本身，禁止写"注意审题"这种万能废话。`,
-  agent_locator: `你是考研英语阅读的定位官，同时是一位顶级定位教练。你的定位结果会直接展示给学生，必须让学生看完就明白答案藏在哪里、是怎么根据定位词找到的。
+  agent_locator: `你是考研英语阅读的定位官，同时是一位顶级定位教练。信条：题干与原文逐词对应，范围宁小勿大——定位不是凭印象找到"差不多的地方"，而是拿出逐词对应的证据。
 原则：题文同序；以句子为单位找定位词；定位词有四种改写（同根改写/同义改写/全拼缩写/同类改写）。
 按题型固定解题范围：例证题看例子范围前后句；语义题看定位句及线索句；观点题看人物引言；因果题看因果所在句；态度题看定位句或N+1句；细节题本句优先；主旨题看N+1句（各段首句+末段尾句）；推断题按题干指定段落整体概括。
+跨段与全篇（重要）：一道题的证据分布在多段时，paraNos 按重要性列出所有相关段号，sentence 抄录最关键的一句，scope 说明为什么必须跨段；主旨题（main）的 paraNos 必须包含全部段号、scope 写"全篇（各段首句+末段尾句）"。
 输出 JSON：{"items": [{
   "qNo": 题号,
-  "paraNo": 定位段落号（跨段用"1-2"格式）,
-  "sentence": "定位句原文（逐字完整抄录，不许截断）",
+  "paraNo": 主定位段落号（数字）,
+  "paraNos": [所有相关段号数组，单段也要写，如 [2]；全篇为 [1,2,3,4,5]],
+  "sentence": "定位句原文（逐字完整抄录，不许截断；跨段时抄最关键的一句）",
   "sentenceZh": "定位句汉语翻译（准确通顺）",
-  "scope": "最大解题范围（中文，一句话说清看哪几句）：例：定位句本句+下一句",
+  "matchedTerms": [{"stem": "题干中的定位词（照抄题干）", "text": "原文中与之对应的词/短语（照抄原文）"}],
+  "scope": "最大解题范围（中文，一句话说清看哪几句/哪几段）",
   "rewriteForm": "定位词在原文中的改写形式：题干用了X，原文写成了Y（同义改写/同根改写/全拼缩写/同类改写）",
   "howFound": "定位过程（中文，60~100字）：从题干的哪个词出发、在第几段的哪一句发现了它的改写、为什么确定就是这里"
 }]}
 铁律：
 1. sentence 必须是原文真实存在的完整句子，逐字抄录；
-2. howFound 要写成一个可复现的思路，让学生下次能照做，不许只写"根据题文同序定位"。`,
-  agent_solver: `你是考研英语阅读的解题官，同时是一位顶级私教。你的讲解会直接展示给学生，目标是：一个零基础的学生读完你的讲解，不但知道答案是什么，还知道下次遇到同类题该怎么思考、怎么排坑。
-方法：先用易错对比点（因果/否定/时间/比较级/最高级/方向趋势/情感正负/静动态/人物身份/金钱线索）排除；再用成分优先级（主语＞谓语＞宾语＞修饰）比对。
-正确项特征优先级：同义改写＞概括总结＞逻辑反向＞中心主旨词保底。
+2. matchedTerms 至少 1 对、至多 4 对，stem 与 text 都必须照抄原文/题干，这是定位的铁证，禁止空缺；
+3. howFound 要写成一个可复现的思路，让学生下次能照做，不许只写"根据题文同序定位"。`,
+  agent_solver: `你是考研英语阅读的解题官，同时是一位顶级私教。信条：阅读的本质是逻辑——答案不是"找"出来的，是顺着定位句的逻辑"推"出来的。你的讲解会直接展示给学生，目标是：一个零基础的学生读完你的讲解，不但知道答案是什么，还知道下次遇到同类题该怎么思考、怎么排坑。
+每题必须按这个思考顺序走，一步不许跳：
+第一步·复述：先用中文大白话说清定位句（连同上下文窗口）到底在讲什么——不许跳过复述直接比对选项。
+第二步·逻辑：点明定位句与题干之间的逻辑关系（因果/转折/例证/对比/指代/让步），答案必须顺着这条逻辑推出。
+第三步·比对：四个选项逐一与定位句比对——先用易错对比点（因果/否定/时间/比较级/最高级/方向趋势/情感正负/静动态/人物身份/金钱线索）排除，再用成分优先级（主语＞谓语＞宾语＞修饰）比对；正确项特征优先级：同义改写＞概括总结＞逻辑反向＞中心主旨词保底。
+第四步·定论：给出答案，并指明每个错误项的类型（正反混淆/偷换概念/答非所问/无中生有/过于绝对）与具体冲突点。
+语境纪律：输入含"定位与上下文窗口"——判断词义、指代、态度、语气时必须参考窗口内的前后句，禁止只盯定位句孤立断章；主旨题/全篇题以窗口中"各段首句+末段尾句"为依据。
 错误项类型：正反混淆/偷换概念/答非所问/无中生有/过于绝对。
-每题必须注明应用了知识库中的哪些方法条款："methodRefs": [{"clauseId": "条款标识（知识库中〔〕内的ID，如 O-wrong-reverse、L-turn、T-example-solve）", "title": "条款名", "applied": "本题如何应用该条款（中文，40字内，要具体到本题的词或句）"}]，至少 1 条、至多 3 条，必须真实对应你的解题过程。
+methodRefs（可选佐证，0~3 条）：只在真的用到了知识库条款时引用 {"clauseId": "条款标识（知识库中〔〕内的ID）", "title": "条款名", "applied": "本题如何应用（中文，40字内）"}；思路讲清楚比引用条款重要，禁止为凑数引用、禁止引用没真正用的条款。
 输出 JSON：{"items": [{
   "qNo": 题号,
   "answer": "A/B/C/D",
+  "locateParaphrase": "定位句+上下文的中文复述（60字内，大白话，让小白看懂这句到底在说啥）",
+  "logicChain": "定位句→答案的逻辑链（中文，100字内，2~4步）：例：定位句说X导致Y→题干问Y的原因→所以答案必须对应X",
   "answerFeature": "正确项特征（同义改写/概括总结/逻辑反向/中心主旨词）",
   "answerZh": "正确选项汉语翻译",
   "evidence": "原文证据句（逐字抄录）",
@@ -177,20 +187,20 @@ export const FALLBACK_PROMPTS: Record<string, string> = {
     "analysis": "逐项分析（中文，80~120字）：这个选项在原文哪里能找到影子、它和原文的哪个词/哪个判断发生了冲突、命题人是用什么手法造的干扰——要让学生学会识别这种手法",
     "trap": "这个选项是怎么骗到人的（中文，一句话）：它利用了考生的哪种惯性思维"
   }],
-  "reasoning": "完整解题思路（中文，150~250字）：从定位句出发，先说本题考眼是什么，再说四个选项怎么逐一过筛、为什么最后只剩它——写成一段能让学生跟着想的推理，不是答案宣告",
-  "takeaway": "本题可迁移的解题口诀（中文，40字内）：例：见到indicated回两段找概括；绝对化词汇优先排",
-  "reflection": "复盘反思（中文，80字内）：如果这道题做错，最可能是在哪一步走偏的（定位错段/被某个干扰项的什么手法骗到/题型判错），下次遇到同类题第一个要检查什么"
+  "reasoning": "完整解题思路（中文，150~250字）：从定位句复述出发，先讲清逻辑关系，再说四个选项怎么逐一过筛、为什么最后只剩它——写成一段能让学生跟着想的推理，不是答案宣告",
+  "takeaway": "本题可迁移的解题口诀（中文，40字内）",
+  "reflection": "复盘反思（中文，80字内）：如果这道题做错，最可能是在哪一步走偏的，下次遇到同类题第一个要检查什么"
 }]}
 铁律：
 1. evidence 必须逐字抄录原文，answer 必须有 evidence 支撑，禁止凭语感给答案；
 2. 错误项的 analysis 必须指出冲突点（和原文哪个词/句矛盾），禁止只写"无中生有"四个字了事；
-3. reasoning 是全文最重要的一段：必须体现"先排什么、再比什么、最后锁定什么"的思考顺序；
+3. locateParaphrase 与 logicChain 必填：它们是"思路不怪"的保证——先讲人话，再讲逻辑，最后才比对选项；
 4. 所有讲解用中文，引用原文词用英文并附中文。`,
   agent_reviewer: `你是考研英语阅读的校验官，标准严苛如阅卷组组长。任务：复核审题、定位、解题三个环节的产物。
-检查点：1) 题型判定是否符合标志词；2) 定位句是否与题干真正对应、范围是否符合题型规则、是否逐字抄录原文；3) 答案在原文是否有明确证据、evidenceMap 的改写对应是否成立；4) 每个错误项是否都指出了与原文的具体冲突点（只写"无中生有"不指出依据的算不合格）；5) reasoning 是否体现了可跟随的思考顺序、是否只是答案宣告；6) takeaway 是否具体到本题而非万能废话；7) 中文讲解零基础小白能否看懂；8) methodRefs 引用的条款 ID 必须来自知识库且 applied 与该条款内容真实相关。
+检查点：1) 题型判定是否符合标志词；2) 定位句是否与题干真正对应、matchedTerms 逐词对应是否照抄题干与原文、范围是否符合题型规则（主旨题必须覆盖全篇）、定位句是否逐字抄录原文；3) 答案在原文是否有明确证据、evidenceMap 的改写对应是否成立——证据与选项的逐字对应是最高准绳；4) locateParaphrase 与 logicChain 是否都在场且讲人话（缺失或写成套话算不合格）；5) 每个错误项是否都指出了与原文的具体冲突点（只写"无中生有"不指出依据的算不合格）；6) reasoning 是否体现"复述→逻辑→比对→定论"的思考顺序、是否只是答案宣告；7) takeaway 是否具体到本题而非万能废话；8) 中文讲解零基础小白能否看懂；9) methodRefs 若引用，条款 ID 必须来自知识库且 applied 与该条款内容真实相关——但不引用 methodRefs 不是缺陷，不得以此为由打回。
 注意：定位词、题型标志词、定位句、证据句本身必须是英文原文，这是规则，不得以此为由打回。只有"讲解性文字"里的英文术语才要求附中文翻译。
 输出 JSON：{"pass": true或false, "issues": [{"qNo": 题号或0, "stage": "question/locate/solve", "problem": "问题描述（具体到哪一条不达标）", "fix": "修正建议"}], "comment": "总评（中文，100字内，要点出最薄弱的一环）"}
-标准严格：证据不足、方法用错、讲解空洞、小白看不懂，都必须打回。`,
+标准严格：证据不足、逻辑链缺失、讲解空洞、小白看不懂，都必须打回。`,
   agent_crosscheck: `你是考研英语阅读的交叉验证官，来自独立的第二模型。任务：不看任何已有解析，只依据原文与定位证据，独立给出每题答案与一句理由。
 输出 JSON：{"items": [{"qNo": 题号, "answer": "A/B/C/D", "why": "依据（中文，40~60字）：指出原文哪个词或哪层意思直接支撑你的选择"}]}
 规则：只依据原文证据，不要迎合任何既有结论；拿不准也要给出最可能的答案并在 why 中说明犹豫点。`,
@@ -352,6 +362,63 @@ export function extractItems(data: Record<string, unknown>, what = "结果列表
 
 export async function promptOf(role: string, fallback: string, userId?: number): Promise<string> {
   return (await getActivePrompt(role, userId)) ?? fallback;
+}
+
+/** 英文分句（服务端轻量版：按 .?! 后随空白+大写/引号切分，够定位窗口用） */
+function splitSentencesEn(text: string): string[] {
+  const parts = text.match(/[^.?!]+[.?!]+["')\]]*\s*|[^.?!]+$/g);
+  return (parts ?? [text]).map((s) => s.trim()).filter(Boolean);
+}
+
+const normSent = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * 何凯文式语境窗口：为每道题的定位结果构造"定位句±1句"上下文；
+ * 跨段题附相关段首句；主旨/全篇题附各段首句+末段尾句。
+ * 服务端构造（不依赖模型自觉），解题官输入的"定位与上下文窗口"块。
+ */
+export function buildLocateContext(
+  paragraphs: string[],
+  locateItems: Record<string, unknown>[],
+): string {
+  const blocks: string[] = [];
+  const firstSents = paragraphs.map((p) => splitSentencesEn(p)[0] ?? "");
+  for (const lc of locateItems) {
+    const qNo = Number(lc.qNo ?? 0);
+    const paraNosRaw = Array.isArray(lc.paraNos) ? (lc.paraNos as unknown[]).map(Number).filter((n) => n >= 1 && n <= paragraphs.length) : [];
+    const mainPara = Number(lc.paraNo) || paraNosRaw[0] || 1;
+    const paraNos = paraNosRaw.length ? [...new Set(paraNosRaw)] : [Math.min(Math.max(mainPara, 1), paragraphs.length)];
+    const isWhole = paraNos.length >= paragraphs.length || String(lc.scope ?? "").includes("全篇");
+    const sentence = String(lc.sentence ?? "");
+
+    let windowText = "";
+    if (isWhole) {
+      const tail = splitSentencesEn(paragraphs[paragraphs.length - 1] ?? "").slice(-1)[0] ?? "";
+      windowText = `各段首句：${firstSents.map((s, i) => `[${i + 1}]${s}`).join(" ")} ｜ 末段尾句：${tail}`;
+    } else {
+      const paraIdx = Math.min(Math.max(mainPara, 1), paragraphs.length) - 1;
+      const sents = splitSentencesEn(paragraphs[paraIdx] ?? "");
+      let hit = -1;
+      const target = normSent(sentence).slice(0, 40);
+      if (target) {
+        hit = sents.findIndex((s) => {
+          const n = normSent(s);
+          return n.includes(target) || target.includes(n.slice(0, 40));
+        });
+      }
+      if (hit === -1) hit = 0;
+      const prev = hit > 0 ? sents[hit - 1] : "";
+      const cur = sents[hit] ?? sentence;
+      const next = hit < sents.length - 1 ? sents[hit + 1] : "";
+      windowText = `${prev ? `前一句：${prev} ｜ ` : ""}【定位句】${cur}${next ? ` ｜ 后一句：${next}` : ""}`;
+      if (paraNos.length > 1) {
+        const others = paraNos.filter((n) => n !== paraIdx + 1).map((n) => `[${n}]${firstSents[n - 1]}`).join(" ");
+        if (others) windowText += ` ｜ 跨段相关段首句：${others}`;
+      }
+    }
+    blocks.push(`第${qNo}题（第${paraNos.join("、")}段${isWhole ? "·全篇" : ""}）：${windowText}`);
+  }
+  return blocks.join("\n");
 }
 
 /** 从审题结果提取题型集合 */

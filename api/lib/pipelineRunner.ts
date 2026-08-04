@@ -11,6 +11,7 @@ import {
   extractQTypes,
   extractItems,
   officialOf,
+  buildLocateContext,
   type ContentPack,
 } from "./agentCore";
 
@@ -18,6 +19,14 @@ type StageRec = { stage: string; status: "pending" | "running" | "ok" | "error";
 
 const MAX_RETRY = 2;
 const STAGE_ORDER = ["structure", "question", "locate", "solve", "crosscheck"];
+
+/** 用户控制信号：暂停/停止（执行器在阶段检查点识别后安静退出，产物已落库不丢） */
+class ControlSignal extends Error {
+  constructor(public control: "paused" | "cancelled") {
+    super(control);
+    this.name = "ControlSignal";
+  }
+}
 /** 总 deadline：25 分钟。
  * 实测推理模型节奏：结构+审题并行 ~2min、定位 ~1.5min、解题（含一次打回重解）可达 ~9min、
  * 复核 ~2min —— 现实最坏 ≈15min；25 分钟保留 1.7 倍安全余量，又仍能拦住真正的死等 */
@@ -65,12 +74,22 @@ export async function runPipelineJob(jobId: number): Promise<void> {
     }
   };
 
+  /** 用户控制检查点：回读任务状态，paused/cancelled 时抛控制信号（LLM 调用返回后必经 setStage，最迟在此被拦截） */
+  const checkControl = async () => {
+    const j = await db.query.pipelineJobs.findFirst({
+      where: eq(pipelineJobs.id, jobId),
+      columns: { status: true },
+    });
+    if (j?.status === "paused" || j?.status === "cancelled") throw new ControlSignal(j.status);
+  };
+
   /** 任务级心跳定时器：LLM 长调用期间也持续刷新 updatedAt，僵尸判定永不误伤活任务 */
   const heartbeat = setInterval(() => {
     void save(jobId, { stage: stages.find((s) => s.status === "running")?.stage ?? job.stage }).catch(() => {});
   }, HEARTBEAT_TICK_MS);
 
   const setStage = async (stage: string, status: StageRec["status"], extra: Partial<StageRec> = {}) => {
+    await checkControl(); // 写库前先确认未被用户暂停/停止
     const rec = stages.find((s) => s.stage === stage)!;
     rec.status = status;
     if (status === "running") rec.startedAt = Date.now();
@@ -170,7 +189,11 @@ export async function runPipelineJob(jobId: number): Promise<void> {
         const reviewerSystem =
           (await promptOf("agent_reviewer", FALLBACK_PROMPTS.agent_reviewer, uid)) +
           (await buildMethodContext("agent_reviewer"));
-        const baseUser = `文章：\n${text}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(payload.qAnalysis)}\n\n定位结果：\n${JSON.stringify(payload.locate)}`;
+        const locateCtx = buildLocateContext(
+          content.paragraphs,
+          (payload.locate ?? []) as Record<string, unknown>[],
+        );
+        const baseUser = `文章：\n${text}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(payload.qAnalysis)}\n\n定位结果：\n${JSON.stringify(payload.locate)}\n\n定位与上下文窗口（判断词义/指代/态度必须参考）：\n${locateCtx}`;
         let solveData: { items: Record<string, unknown>[] } | null = null;
         let reviewData: Record<string, unknown> = { pass: true, issues: [], comment: "" };
         const trace: { stage: string; ok: boolean; note: string }[] = [];
@@ -293,12 +316,27 @@ export async function runPipelineJob(jobId: number): Promise<void> {
     });
     await save(jobId, { status: "done", stage: "done", payload, stages });
   } catch (e) {
-    await save(jobId, {
-      status: "error",
-      errorMsg: (e instanceof Error ? e.message : String(e)).slice(0, 500),
-      payload,
-      stages,
-    });
+    if (e instanceof ControlSignal) {
+      // 用户主动暂停/停止：进行中的阶段回到待跑（已完成产物在 payload 中保留，续跑自动跳过）
+      for (const s of stages) {
+        if (s.status === "running") {
+          s.status = e.control === "paused" ? "pending" : "error";
+          if (e.control === "cancelled") s.error = "已停止";
+        }
+      }
+      await save(jobId, {
+        ...(e.control === "cancelled" ? { errorMsg: "已被用户停止，可从断点重试" } : {}),
+        payload,
+        stages,
+      });
+    } else {
+      await save(jobId, {
+        status: "error",
+        errorMsg: (e instanceof Error ? e.message : String(e)).slice(0, 500),
+        payload,
+        stages,
+      });
+    }
   } finally {
     clearInterval(heartbeat);
   }

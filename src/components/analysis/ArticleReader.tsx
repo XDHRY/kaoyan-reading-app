@@ -120,7 +120,7 @@ export function ArticleReader({ paragraphs, kind, refId, vocabPassageId, headerL
       <PaperCard className="p-6 md:p-8 h-fit">
         <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
           <div className="meta-label">
-            {headerLabel ?? "PASSAGE · 全文"}（已标段{sentMode ? " · 点句子拆解" : " · 点单词查词"}）
+            {headerLabel ?? "PASSAGE · 全文"}（已标段{sentMode ? " · 点句子原地拆解 · 再点收起" : " · 点单词查词"}）
           </div>
           <button
             onClick={() => { setSentMode(!sentMode); setPop(null); }}
@@ -136,12 +136,94 @@ export function ArticleReader({ paragraphs, kind, refId, vocabPassageId, headerL
               {sentMode ? (
                 <>
                   {splitSentences(p).map((s, si) => (
-                    <span
-                      key={si}
-                      className="cursor-pointer rounded-[2px] hover:bg-[var(--vermilion)]/10 hover:text-[var(--vermilion)] transition-colors"
-                      onClick={(e) => { e.stopPropagation(); onSentenceClick(i + 1, si, s); }}
-                    >
-                      {s}{" "}
+                    <span key={si}>
+                      <span
+                        className={`cursor-pointer rounded-[2px] transition-colors ${
+                          sentPop && sentPop.paraNo === i + 1 && sentPop.sentIdx === si
+                            ? "bg-[var(--vermilion)]/15 text-[var(--vermilion)]"
+                            : "hover:bg-[var(--vermilion)]/10 hover:text-[var(--vermilion)]"
+                        }`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          // 再点同一句 = 收起；点别的句 = 就地切换
+                          if (sentPop && sentPop.paraNo === i + 1 && sentPop.sentIdx === si) setSentPop(null);
+                          else void onSentenceClick(i + 1, si, s);
+                        }}
+                      >
+                        {s}{" "}
+                      </span>
+                      {/* 长难句拆解面板：原位内联展开，跟随被点句子，不弹层、不跳转 */}
+                      {sentPop && sentPop.paraNo === i + 1 && sentPop.sentIdx === si && (
+                        <span
+                          className="block my-3 rounded-[2px] border-2 border-[var(--ink)] bg-[var(--paper)] shadow-[4px_4px_0_rgba(16,16,16,0.85)] p-4 md:p-5 cursor-default"
+                          style={{ fontFamily: "var(--font-zh, inherit)" }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span className="flex items-start justify-between gap-4 mb-3">
+                            <span className="min-w-0">
+                              <span className="meta-label mb-1 block">长难句三步拆解 · 第{sentPop.paraNo}段第{sentPop.sentIdx + 1}句</span>
+                              <span className="block text-[14px] italic leading-relaxed" style={{ fontFamily: "var(--font-en)" }}>{sentPop.sentence}</span>
+                            </span>
+                            <button onClick={() => setSentPop(null)} className="text-[20px] leading-none px-1 shrink-0" title="收起">×</button>
+                          </span>
+                          {sentPop.loading && <span className="block text-[13.5px] text-[var(--ink-3)]">教练拆句中……（标点断开 → 复合句断开 → 主干/修饰断开）</span>}
+                          {sentPop.error && (
+                            <span className="block text-[13.5px] text-[var(--vermilion)]">
+                              {sentPop.error}
+                              <button
+                                className="ml-3 px-2.5 py-0.5 border border-[var(--vermilion)] rounded-[2px] text-[12.5px] font-bold"
+                                onClick={() => void onSentenceClick(sentPop.paraNo, sentPop.sentIdx, sentPop.sentence)}
+                              >
+                                重试
+                              </button>
+                            </span>
+                          )}
+                          {sentPop.data && (
+                            <span className="block space-y-4 text-[14px]">
+                              {sentPop.data.steps && (
+                                <span className="block">
+                                  <span className="meta-label mb-1.5 block">三步拆解过程</span>
+                                  <ol className="space-y-1 list-decimal list-inside text-[var(--ink-2)]">
+                                    {sentPop.data.steps.map((st, j) => <li key={j}>{st}</li>)}
+                                  </ol>
+                                </span>
+                              )}
+                              {sentPop.data.segments && (
+                                <span className="block">
+                                  <span className="meta-label mb-1.5 block">片段切分</span>
+                                  <span className="block space-y-1.5">
+                                    {sentPop.data.segments.map((seg, j) => (
+                                      <span key={j} className="flex gap-2 items-baseline border-l-2 border-[var(--line)] pl-2">
+                                        <span className={`shrink-0 text-[11px] px-1.5 py-0.5 rounded-[2px] ${seg.role === "主干" ? "bg-[var(--vermilion)] text-[var(--paper)]" : "bg-[var(--paper-deep)] text-[var(--ink-3)]"}`}>{seg.role}</span>
+                                        <span>
+                                          <span style={{ fontFamily: "var(--font-en)" }}>{seg.text}</span>
+                                          <span className="text-[var(--ink-3)] text-[13px] block">{seg.zh}</span>
+                                        </span>
+                                      </span>
+                                    ))}
+                                  </span>
+                                </span>
+                              )}
+                              {sentPop.data.skeleton && (
+                                <span className="block bg-[var(--paper-deep)]/60 rounded-[2px] p-3">
+                                  <span className="meta-label mb-1 block">句子主干</span>
+                                  <span className="block" style={{ fontFamily: "var(--font-en)" }}><b>{sentPop.data.skeleton}</b></span>
+                                  <span className="block text-[var(--vermilion)] font-bold mt-1">{sentPop.data.skeletonZh}</span>
+                                </span>
+                              )}
+                              {sentPop.data.fullZh && <span className="block"><b>全句通译：</b>{sentPop.data.fullZh}</span>}
+                              {sentPop.data.grammar && sentPop.data.grammar.length > 0 && (
+                                <span className="block">
+                                  <span className="meta-label mb-1.5 block">语法点</span>
+                                  {sentPop.data.grammar.map((g, j) => (
+                                    <span key={j} className="block text-[13.5px] text-[var(--ink-2)]"><b>{g.point}</b>：{g.explain}</span>
+                                  ))}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </span>
+                      )}
                     </span>
                   ))}
                 </>
@@ -168,66 +250,6 @@ export function ArticleReader({ paragraphs, kind, refId, vocabPassageId, headerL
                 <p className="text-[12px] text-[var(--bamboo)] mt-2">✓ 已自动收入生词本</p>
               </>
             )}
-          </div>
-        )}
-        {/* 长难句拆解面板 */}
-        {sentPop && (
-          <div className="ink-modal-mask" onClick={(e) => e.target === e.currentTarget && setSentPop(null)}>
-            <div className="ink-modal p-6 max-w-[720px]">
-              <div className="flex items-start justify-between gap-4 mb-4">
-                <div>
-                  <div className="meta-label mb-1">长难句三步拆解 · 第{sentPop.paraNo}段第{sentPop.sentIdx + 1}句</div>
-                  <p className="text-[14.5px] italic leading-relaxed" style={{ fontFamily: "var(--font-en)" }}>{sentPop.sentence}</p>
-                </div>
-                <button onClick={() => setSentPop(null)} className="text-[22px] leading-none px-1 shrink-0">×</button>
-              </div>
-              {sentPop.loading && <p className="text-[14px] text-[var(--ink-3)]">教练拆句中……（标点断开 → 复合句断开 → 主干/修饰断开）</p>}
-              {sentPop.error && <p className="text-[14px] text-[var(--vermilion)]">{sentPop.error}</p>}
-              {sentPop.data && (
-                <div className="space-y-4 text-[14.5px]">
-                  {sentPop.data.steps && (
-                    <div>
-                      <div className="meta-label mb-1.5">三步拆解过程</div>
-                      <ol className="space-y-1 list-decimal list-inside text-[var(--ink-2)]">
-                        {sentPop.data.steps.map((s, i) => <li key={i}>{s}</li>)}
-                      </ol>
-                    </div>
-                  )}
-                  {sentPop.data.segments && (
-                    <div>
-                      <div className="meta-label mb-1.5">片段切分</div>
-                      <div className="space-y-1.5">
-                        {sentPop.data.segments.map((seg, i) => (
-                          <div key={i} className="flex gap-2 items-baseline border-l-2 border-[var(--line)] pl-2">
-                            <span className={`shrink-0 text-[11px] px-1.5 py-0.5 rounded-[2px] ${seg.role === "主干" ? "bg-[var(--vermilion)] text-[var(--paper)]" : "bg-[var(--paper-deep)] text-[var(--ink-3)]"}`}>{seg.role}</span>
-                            <span>
-                              <span style={{ fontFamily: "var(--font-en)" }}>{seg.text}</span>
-                              <span className="text-[var(--ink-3)] text-[13px] block">{seg.zh}</span>
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {sentPop.data.skeleton && (
-                    <div className="bg-[var(--paper-deep)]/60 rounded-[2px] p-3">
-                      <div className="meta-label mb-1">句子主干</div>
-                      <p style={{ fontFamily: "var(--font-en)" }}><b>{sentPop.data.skeleton}</b></p>
-                      <p className="text-[var(--vermilion)] font-bold mt-1">{sentPop.data.skeletonZh}</p>
-                    </div>
-                  )}
-                  {sentPop.data.fullZh && <p><b>全句通译：</b>{sentPop.data.fullZh}</p>}
-                  {sentPop.data.grammar && sentPop.data.grammar.length > 0 && (
-                    <div>
-                      <div className="meta-label mb-1.5">语法点</div>
-                      {sentPop.data.grammar.map((g, i) => (
-                        <p key={i} className="text-[13.5px] text-[var(--ink-2)]"><b>{g.point}</b>：{g.explain}</p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
         )}
       </PaperCard>

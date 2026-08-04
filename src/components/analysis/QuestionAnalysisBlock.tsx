@@ -97,8 +97,27 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
         <section>
           <StageSeal no="贰" zh="定位原文" en="LOCATE" />
           <div className="rounded-[2px] border border-[var(--line)] bg-[var(--paper-deep)]/40 p-3 space-y-1.5">
-            <p>第 <b>{lc.paraNo}</b> 段{lc.scope && <span className="text-[var(--ink-2)]"> · {lc.scope}</span>}</p>
+            <p>
+              {lc.paraNos && lc.paraNos.length > 1 ? (
+                <>跨段定位：第 <b>{lc.paraNos.join("、")}</b> 段{lc.scope?.includes("全篇") && <span className="text-[var(--vermilion)] font-bold">（全篇）</span>}</>
+              ) : (
+                <>第 <b>{lc.paraNos?.[0] ?? lc.paraNo}</b> 段</>
+              )}
+              {lc.scope && <span className="text-[var(--ink-2)]"> · {lc.scope}</span>}
+            </p>
             <QuoteBlock en={lc.sentence} zh={lc.sentenceZh} />
+            {lc.matchedTerms && lc.matchedTerms.length > 0 && (
+              <div className="text-[13px] space-y-0.5 border-l-2 border-[var(--bamboo)] pl-2">
+                <span className="meta-label">逐词对应铁证</span>
+                {lc.matchedTerms.map((m, i) => (
+                  <p key={i} className="text-[var(--ink-2)]">
+                    题干 <b style={{ fontFamily: "var(--font-en)" }}>{m.stem}</b>
+                    <span className="text-[var(--vermilion)] mx-1">⇄</span>
+                    原文 <b style={{ fontFamily: "var(--font-en)" }}>{m.text}</b>
+                  </p>
+                ))}
+              </div>
+            )}
             {lc.rewriteForm && <CoachNote label="改写对照" text={lc.rewriteForm} tone="bamboo" />}
             {lc.howFound && <CoachNote label="定位思路" text={lc.howFound} />}
           </div>
@@ -134,6 +153,18 @@ export function QuestionAnalysisBlock({ qNo, qAnalysis, locateResult, solvedItem
             <p className="rounded-[2px] border border-[var(--vermilion)]/40 bg-[var(--vermilion)]/5 px-3 py-2 text-[13px] leading-relaxed">
               ⚖ AI 参考 <b>{solvedItem.answer}</b> 与官方答案 <b className="text-[var(--bamboo)]">{officialAnswer}</b> 不一致——判分以官方答案为准。下方「差异分析」深挖命题逻辑。
             </p>
+          )}
+
+          {/* 名师逻辑链：复述 → 逻辑（v5.8，旧解析无此字段自动隐藏） */}
+          {(solvedItem.locateParaphrase || solvedItem.logicChain) && (
+            <div className="rounded-[2px] border-l-2 border-[var(--vermilion)] bg-[var(--paper)] pl-3 py-2 space-y-1">
+              {solvedItem.locateParaphrase && (
+                <p className="text-[13.5px] leading-relaxed"><b className="text-[var(--vermilion)]">① 这句在说啥：</b>{solvedItem.locateParaphrase}</p>
+              )}
+              {solvedItem.logicChain && (
+                <p className="text-[13.5px] leading-relaxed"><b className="text-[var(--vermilion)]">② 逻辑链：</b>{solvedItem.logicChain}</p>
+              )}
+            </div>
           )}
 
           {/* 证据映射 */}

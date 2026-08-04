@@ -5,7 +5,7 @@ import { getDb } from "./queries/connection";
 import { methodClauses, sentenceAnalyses, analyses } from "@db/schema";
 import { callChat, callImage, resolveBinding } from "./channelRouter";
 import { buildMethodContext } from "./lib/methodKnowledge";
-import { loadContent } from "./lib/agentCore";
+import { loadContent, passageTextOf, chatJson, promptOf } from "./lib/agentCore";
 
 const SENTENCE_PARSE_FALLBACK = `你是考研英语长难句拆解教练。严格按“三步拆分法”拆解给定句子：
 第一步：标点断开（逗号/分号/冒号/破折号切意群）；
@@ -85,56 +85,126 @@ export const methodRouter = createRouter({
       return { analysis: payload, model: result.model, cached: false };
     }),
 
-  /** 篇章结构图：AI 绘图生成水墨结构示意，按篇章缓存；绘图渠道不可用时静默降级；真题/生成题通用 */
-  structureImage: privateQuery
-    .input(z.object({ kind: kindEnum, refId: z.number() }))
+  /** SOP 联想图（可选附加，不自动生成）：
+   *  scene —— 全文景象联想图：把全文的局面浓缩成一个具象场景，辅助整体记忆与联想；
+   *  vocab —— 核心词汇连锁图：把文中最能串联主旨的实词画成带关系标签的网络图。
+   *  提示词由文本模型先从原文精确提炼「元素 + 关系」，再交给绘图模型——关系精确优先于风格。
+   *  两层缓存：提炼结果（assoc-meta）与成图（assoc-image-{type}）都按篇章缓存。 */
+  assocImage: privateQuery
+    .input(z.object({ kind: kindEnum, refId: z.number(), type: z.enum(["scene", "vocab"]) }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      const imgKey = `assoc-image-${input.type}`;
       const cached = await db.query.analyses.findFirst({
         where: and(
           eq(analyses.source, input.kind),
           eq(analyses.passageId, input.refId),
-          eq(analyses.modelUsed, "structure-image"),
+          eq(analyses.modelUsed, imgKey),
         ),
       });
       if (cached) {
-        const p = cached.payload as { image?: string };
-        if (p.image) return { image: p.image, cached: true };
+        const p = cached.payload as { image?: string; captionZh?: string; links?: unknown };
+        if (p.image) return { image: p.image, captionZh: p.captionZh ?? "", links: p.links ?? [], cached: true };
       }
       const content = await loadContent(input.kind, input.refId);
+      const text = passageTextOf(content.paragraphs);
+      const uid = ctx.user?.id;
 
-      // 用最近的结构分析结果提炼绘图提示；没有则用段落数兜底
-      const latest = await db.query.analyses.findFirst({
-        where: and(eq(analyses.source, input.kind), eq(analyses.passageId, input.refId)),
-        orderBy: desc(analyses.createdAt),
+      // 第一层：精确提炼视觉素材（元素 + 关系），按篇章缓存
+      let meta = await db.query.analyses.findFirst({
+        where: and(
+          eq(analyses.source, input.kind),
+          eq(analyses.passageId, input.refId),
+          eq(analyses.modelUsed, "assoc-meta"),
+        ),
       });
-      const struct = (latest?.payload ?? {}) as { structure?: { pattern?: string; paragraphs?: { no: number; role: string }[] } };
-      const paraCount = content.paragraphs.length;
-      const roles = struct.structure?.paragraphs?.map((p) => `Para ${p.no}: ${p.role}`).join("; ") ?? "";
-      const prompt = [
-        "Minimalist Chinese ink-wash diagram on rice paper, vertical flow chart of an English argumentative essay structure.",
-        `The essay has ${paraCount} paragraphs. Pattern: ${struct.structure?.pattern ?? "argumentation"}.`,
-        roles ? `Paragraph roles: ${roles}.` : "",
-        "Draw 5-7 small rectangular nodes connected by brush-stroke arrows, each node labeled with a short English phrase (e.g. 'Phenomenon', 'Cause', 'Example', 'Contrast', 'Conclusion').",
-        "Sumi-e style, black ink with a single vermilion seal stamp in the corner, generous negative space, no photorealism, no English sentences longer than 3 words.",
-      ].join(" ");
+      let metaPayload = meta?.payload as AssocMeta | undefined;
+      if (!metaPayload?.scene || !metaPayload?.vocab) {
+        const system = await promptOf("agent_assoc", ASSOC_META_FALLBACK, uid);
+        const { data } = await chatJson<AssocMeta>(
+          "agent_assoc",
+          system,
+          `文章标题：${content.title}\n\n${text}`,
+          { maxTokens: 4096, userId: uid },
+        );
+        metaPayload = data;
+        await db.insert(analyses).values({
+          source: input.kind,
+          passageId: input.refId,
+          payload: data as unknown as Record<string, unknown>,
+          modelUsed: "assoc-meta",
+        });
+      }
 
-      const resolved = await resolveBinding("default_image", "image", ctx.user?.id);
+      // 第二层：按类型组装精确提示词（关系优先，不锁风格）
+      const scene = metaPayload.scene;
+      const vocab = metaPayload.vocab;
+      const prompt =
+        input.type === "scene"
+          ? [
+              "One single coherent editorial illustration showing this exact scene:",
+              scene.conceptEn,
+              `Must-include elements: ${(scene.elementsEn ?? []).join("; ")}.`,
+              `The composition MUST visually express these relationships: ${(scene.relationsEn ?? []).join("; ")}.`,
+              "Flat modern editorial illustration, clear visual hierarchy, muted warm palette, clean shapes, generous negative space, absolutely no text or letters, no watermark.",
+            ].join(" ")
+          : [
+              "A clean labeled concept-map diagram (mind map) on plain paper-white background.",
+              `Nodes (draw each as a small rounded box with this exact English label): ${(vocab.terms ?? []).map((t) => t.en).join("; ")}.`,
+              `Edges (draw arrows with these exact relation labels): ${(vocab.links ?? []).map((l) => `${l.from} --${l.relation}--> ${l.to}`).join("; ")}.`,
+              "Every node label and every edge label must be rendered as legible short English text. Minimal flat design, black ink lines, one accent color for edge labels, no decoration, no watermark.",
+            ].join(" ");
+
+      const resolved = await resolveBinding("default_image", "image", uid);
       if (!resolved) return { image: null, reason: "未配置绘图渠道" };
       try {
         const img = await callImage(resolved.channel, resolved.model, prompt);
         const dataUrl = img.b64 ? `data:image/png;base64,${img.b64}` : img.url ? img.url : null;
+        const captionZh = input.type === "scene" ? (scene.captionZh ?? "") : (vocab.captionZh ?? "");
+        const links =
+          input.type === "vocab"
+            ? (vocab.links ?? []).map((l) => ({ from: l.from, to: l.to, relation: l.relation, zh: l.zh }))
+            : [];
         if (dataUrl) {
           await db.insert(analyses).values({
             source: input.kind,
             passageId: input.refId,
-            payload: { kind: "structure-image", image: dataUrl },
-            modelUsed: "structure-image",
+            payload: { kind: imgKey, image: dataUrl, captionZh, links },
+            modelUsed: imgKey,
           });
         }
-        return { image: dataUrl, cached: false };
+        return { image: dataUrl, captionZh, links, cached: false };
       } catch (e) {
         return { image: null, reason: e instanceof Error ? e.message.slice(0, 120) : "绘图失败" };
       }
     }),
 });
+
+interface AssocMeta {
+  scene: { conceptEn: string; elementsEn?: string[]; relationsEn?: string[]; captionZh?: string };
+  vocab: {
+    terms?: { en: string; zh: string }[];
+    links?: { from: string; to: string; relation: string; zh?: string }[];
+    captionZh?: string;
+  };
+}
+
+const ASSOC_META_FALLBACK = `你是考研英语阅读的教学设计师，擅长"以图助记"。给定一篇考研阅读文章，提炼两份视觉联想素材。
+输出 JSON：
+{
+  "scene": {
+    "conceptEn": "一个能概括全文局面的具象场景（<=25 个英文单词，必须具体可视：谁、在什么环境、做什么、冲突是什么；禁止抽象口号）",
+    "elementsEn": ["3-6 个关键视觉元素，各 <=5 个英文单词"],
+    "relationsEn": ["元素之间的相互作用，各 <=10 个英文单词，如 'A drives B'、'A contrasts with B'、'A undermines B'"],
+    "captionZh": "这幅图与全文的对应关系（中文，60字内，点明每个元素对应文中什么）"
+  },
+  "vocab": {
+    "terms": [{"en": "文中最能串联主旨的实词/术语（1-3 个英文单词，照抄原文拼写）", "zh": "中文释义"}],
+    "links": [{"from": "某 terms.en", "to": "某 terms.en", "relation": "causes / contrasts / supports / exemplifies / undermines / leads to 之一", "zh": "关系中文说明（20字内）"}],
+    "captionZh": "词汇连锁图导读（中文，60字内）"
+  }
+}
+硬性规则：
+- terms 6-10 个，按对主旨的重要性排序；专有名词/核心概念优先。
+- links 5-9 条，from 与 to 必须与某个 terms.en 逐字相同；关系必须忠实于原文论证，禁止编造原文没有的因果。
+- 所有英文标签必须短到能画进图里；中文部分面向零基础学习者。`;

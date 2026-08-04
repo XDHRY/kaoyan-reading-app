@@ -71,7 +71,7 @@ export function GeneratedPractice({ setId, payload }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answers]);
 
-  const { job, start, retry, reset, starting, retrying, now } = usePipelineJob("generated", setId);
+  const { job, start, retry, pause, resume, cancel, reset, starting, retrying, pausing, resuming, cancelling, now } = usePipelineJob("generated", setId);
   const saveResult = trpc.agent.saveResult.useMutation();
   const { data: clauseRows } = trpc.method.clauses.useQuery(undefined, { staleTime: Infinity });
   const clauseMap = useMemo(
@@ -297,10 +297,17 @@ export function GeneratedPractice({ setId, payload }: Props) {
                 now={now}
                 starting={starting}
                 retrying={retrying}
+                pausing={pausing}
+                resuming={resuming}
+                cancelling={cancelling}
                 canSubmit={allAnswered && !!user}
                 remaining={questions.length - Object.keys(answers).length}
                 onStart={() => { startTimeRef.current = Date.now(); void start(answers); }}
                 onRetry={() => void retry()}
+                onPause={() => void pause()}
+                onResume={() => void resume()}
+                onCancel={() => { if (confirm("停止本次解析？已完成的阶段会保留，之后可断点重试。")) void cancel(); }}
+                onClose={reset}
                 doneSlot={
                   done ? (
                     <div>

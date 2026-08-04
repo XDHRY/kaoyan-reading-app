@@ -104,7 +104,7 @@ export default function HistoryPage() {
       <div className="space-y-3">
         {rows.map((r) => {
           const pct = r.total ? Math.round((r.correct / r.total) * 100) : 0;
-          const to = r.source === "exam" ? `/practice/${r.refId}` : "/generate";
+          const to = r.source === "exam" ? `/practice/${r.refId}` : `/generate/set/${r.refId}`;
           return (
             <div key={r.id} className="ink-card p-4 flex flex-wrap items-center gap-3">
               <div className="w-[46px] shrink-0 text-center">

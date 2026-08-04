@@ -15,7 +15,7 @@ export interface PipelineJobView {
   userId: number | null;
   kind: "exam" | "generated";
   refId: number;
-  status: "running" | "done" | "error";
+  status: "running" | "paused" | "done" | "error" | "cancelled";
   stage: string;
   stages: JobStageRec[];
   payload: Record<string, unknown>;
@@ -37,6 +37,9 @@ export function usePipelineJob(kind: "exam" | "generated", refId: number) {
   const dismissedRef = useRef(false);
   const startMut = trpc.agent.startPipeline.useMutation();
   const retryMut = trpc.agent.retryPipeline.useMutation();
+  const pauseMut = trpc.agent.pausePipeline.useMutation();
+  const resumeMut = trpc.agent.resumePipeline.useMutation();
+  const cancelMut = trpc.agent.cancelPipeline.useMutation();
 
   // 挂载/切换内容时：找回该内容最新任务
   const activeQ = trpc.agent.activeJob.useQuery(
@@ -86,6 +89,24 @@ export function usePipelineJob(kind: "exam" | "generated", refId: number) {
     await statusQ.refetch();
   };
 
+  const pause = async () => {
+    if (jobId === null) return;
+    await pauseMut.mutateAsync({ id: jobId });
+    await statusQ.refetch();
+  };
+
+  const resume = async () => {
+    if (jobId === null) return;
+    await resumeMut.mutateAsync({ id: jobId });
+    await statusQ.refetch();
+  };
+
+  const cancel = async () => {
+    if (jobId === null) return;
+    await cancelMut.mutateAsync({ id: jobId });
+    await statusQ.refetch();
+  };
+
   /** 主动放弃当前任务视图（再做一遍/载入历史）：关门，防旧任务复活 */
   const reset = () => {
     dismissedRef.current = true;
@@ -97,9 +118,15 @@ export function usePipelineJob(kind: "exam" | "generated", refId: number) {
     jobId,
     start,
     retry,
+    pause,
+    resume,
+    cancel,
     reset,
     starting: startMut.isPending,
     retrying: retryMut.isPending,
+    pausing: pauseMut.isPending,
+    resuming: resumeMut.isPending,
+    cancelling: cancelMut.isPending,
     now,
   };
 }

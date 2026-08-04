@@ -9,6 +9,18 @@ import {
   RadarChart, PolarGrid, PolarAngleAxis, Radar,
 } from "recharts";
 
+interface SourceStats {
+  sessions: number;
+  passages: number;
+  questions: number;
+  correct: number;
+  accuracy: number;
+  recent7dAccuracy: number | null;
+  recent7dQuestions: number;
+  minutes: number;
+  byType: { qType: string; total: number; accuracy: number }[];
+}
+
 interface StatsData {
   accuracy: number;
   totalQuestions: number;
@@ -21,6 +33,7 @@ interface StatsData {
   calendar: { day: string; passages: number; minutes: number }[];
   byType: { qType: string; total: number; accuracy: number }[];
   byYear: { year: number; done: number; accuracy: number }[];
+  bySource?: { exam: SourceStats; generated: SourceStats };
 }
 
 const INK = "#101010";
@@ -89,6 +102,14 @@ export default function StatsPage() {
           </div>
         ))}
       </div>
+
+      {/* 分源评估：真题 / AI 生题 两个子模块（主模块=全页综合数据） */}
+      {stats.bySource && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+          <SourceCard title="真题" enLabel="REAL EXAMS" seal="真" s={stats.bySource.exam} />
+          <SourceCard title="AI 生题" enLabel="AI GENERATED" seal="仿" s={stats.bySource.generated} />
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
         {/* 正确率趋势 */}
@@ -180,4 +201,62 @@ export default function StatsPage() {
 
 function EmptyHint({ text }: { text: string }) {
   return <div className="h-[240px] flex items-center justify-center text-[var(--ink-3)] text-[14px]">{text}</div>;
+}
+
+/** 分源子模块卡：真题 / AI 生题 独立评估 */
+function SourceCard({ title, enLabel, seal, s }: { title: string; enLabel: string; seal: string; s: SourceStats }) {
+  const typeZh = new Map(Q_TYPES.map((t) => [t.id, t.name]));
+  const empty = s.sessions === 0;
+  return (
+    <PaperCard>
+      <div className="flex items-center justify-between mb-4">
+        <div className="meta-label">{title} · {enLabel}</div>
+        <Seal size={44} seed={`src-${seal}`} center={seal} />
+      </div>
+      {empty ? (
+        <p className="text-[13.5px] text-[var(--ink-3)] py-6 text-center">还没有{title}的交卷记录</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-4 gap-0 border border-[var(--line)] text-center">
+            {[
+              { n: s.sessions, l: "交卷" },
+              { n: s.questions, l: "判分题" },
+              { n: `${s.accuracy}%`, l: "正确率" },
+              { n: s.recent7dAccuracy === null ? "—" : `${s.recent7dAccuracy}%`, l: "近7天" },
+            ].map((x, i) => (
+              <div key={i} className="p-3 [&:not(:last-child)]:border-r border-[var(--line)]">
+                <div className="text-[20px] font-bold font-['Georgia']">{x.n}</div>
+                <div className="meta-label mt-0.5">{x.l}</div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 text-[12.5px] text-[var(--ink-3)]">
+            练过 {s.passages} 篇 · 累计约 {s.minutes} 分钟 · 近 7 天判分 {s.recent7dQuestions} 题
+          </div>
+          {s.byType.length > 0 && (
+            <div className="mt-3 space-y-1">
+              {s.byType
+                .slice()
+                .sort((a, b) => b.total - a.total)
+                .map((t) => (
+                  <div key={t.qType} className="flex items-center gap-2 text-[12.5px]">
+                    <span className="w-16 shrink-0">{typeZh.get(t.qType) ?? t.qType}</span>
+                    <span className="flex-1 h-2 bg-[var(--paper-deep)] rounded-[1px] overflow-hidden">
+                      <span
+                        className="block h-full"
+                        style={{
+                          width: `${t.accuracy}%`,
+                          background: t.accuracy >= 60 ? "var(--bamboo)" : "var(--vermilion)",
+                        }}
+                      />
+                    </span>
+                    <span className="w-20 text-right text-[var(--ink-3)]">{t.accuracy}%（{t.total}题）</span>
+                  </div>
+                ))}
+            </div>
+          )}
+        </>
+      )}
+    </PaperCard>
+  );
 }
