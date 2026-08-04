@@ -17,7 +17,6 @@ import {
 
 type StageRec = { stage: string; status: "pending" | "running" | "ok" | "error"; startedAt?: number; elapsedMs?: number; error?: string };
 
-const MAX_RETRY = 2;
 const STAGE_ORDER = ["structure", "question", "locate", "solve", "crosscheck"];
 
 /** 用户控制信号：暂停/停止（执行器在阶段检查点识别后安静退出，产物已落库不丢） */
@@ -189,44 +188,68 @@ export async function runPipelineJob(jobId: number): Promise<void> {
         const reviewerSystem =
           (await promptOf("agent_reviewer", FALLBACK_PROMPTS.agent_reviewer, uid)) +
           (await buildMethodContext("agent_reviewer"));
-        const locateCtx = buildLocateContext(
-          content.paragraphs,
-          (payload.locate ?? []) as Record<string, unknown>[],
-        );
-        const baseUser = `文章：\n${text}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(payload.qAnalysis)}\n\n定位结果：\n${JSON.stringify(payload.locate)}\n\n定位与上下文窗口（判断词义/指代/态度必须参考）：\n${locateCtx}`;
-        let solveData: { items: Record<string, unknown>[] } | null = null;
-        let reviewData: Record<string, unknown> = { pass: true, issues: [], comment: "" };
-        const trace: { stage: string; ok: boolean; note: string }[] = [];
-        let fixNote = "";
+        const locateArr = (payload.locate ?? []) as Record<string, unknown>[];
+        const locateCtx = buildLocateContext(content.paragraphs, locateArr);
+        const qaArr = (payload.qAnalysis ?? []) as Record<string, unknown>[];
+
+        // —— 解题官：逐题调用（根治"解题阶段卡 10 分钟"——5 题一次出曾要 6-8 分钟推理+巨量输出；
+        //    逐题后单次 1-2 分钟，可控、可断点（payload.solveParts 逐题落库），质量反而更专注 ——
+        const solveParts: Record<string, Record<string, unknown>> =
+          (payload.solveParts as Record<string, Record<string, unknown>> | undefined) ?? {};
+        payload.solveParts = solveParts;
+        const solvedItems: Record<string, unknown>[] = [];
         let lastModel = "";
-        for (let attempt = 0; attempt <= MAX_RETRY; attempt++) {
-          const solved = await chatJson<{ items: Record<string, unknown>[] }>(
+        for (const q of content.questions) {
+          const key = String(q.qNo);
+          if (solveParts[key]) {
+            solvedItems.push(solveParts[key]);
+            continue;
+          }
+          const qaItem = qaArr.find((x) => Number(x.qNo) === q.qNo) ?? {};
+          const lcItem = locateArr.find((x) => Number(x.qNo) === q.qNo) ?? {};
+          const thisCtx = buildLocateContext(content.paragraphs, [lcItem]);
+          const thisQText = `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`;
+          const userMsg = `文章：\n${text}\n\n${thisQText}\n\n本题审题结果：\n${JSON.stringify(qaItem)}\n\n本题定位结果：\n${JSON.stringify(lcItem)}\n\n本题定位与上下文窗口（判断词义/指代/态度必须参考）：\n${thisCtx}`;
+          const solved = await chatJson<Record<string, unknown>>(
             "agent_solver",
             solverSystem,
-            baseUser + fixNote,
-            { maxTokens: 16384, userId: uid },
+            userMsg,
+            { maxTokens: 8192, userId: uid },
           );
-          solveData = { items: extractItems(solved.data as unknown as Record<string, unknown>, "解题结果") };
+          const item = extractItems(solved.data as unknown as Record<string, unknown>, "解题结果")[0];
+          if (!item || typeof item !== "object") throw new Error(`第${q.qNo}题解题结果为空`);
+          (item as Record<string, unknown>).qNo = q.qNo;
+          solveParts[key] = item as Record<string, unknown>;
+          solvedItems.push(item as Record<string, unknown>);
           lastModel = solved.model;
-          trace.push({ stage: "solve", ok: true, note: attempt === 0 ? "首次解题" : `第${attempt}次打回重解` });
-          const reviewed = await chatJson<Record<string, unknown>>(
+          // 每题落库一次：断点续跑只补没解的题，也兼作阶段内心跳
+          await save(jobId, { payload });
+        }
+
+        // —— 校验官：只复核一次（v5.8 起打回重解已废除——打回重跑是解题阶段超时主因；
+        //    校验意见保留展示，问题由交叉验证与差异分析兜底）——
+        const reviewData = (
+          await chatJson<Record<string, unknown>>(
             "agent_reviewer",
             reviewerSystem,
-            `文章：\n${text}\n\n题目：\n${qText}\n\n审题：\n${JSON.stringify(payload.qAnalysis)}\n\n定位：\n${JSON.stringify(payload.locate)}\n\n解题：\n${JSON.stringify(solveData)}`,
-            { maxTokens: 16384, userId: uid },
-          );
-          reviewData = reviewed.data;
-          const pass = reviewData.pass === true;
-          trace.push({
+            `文章：\n${text}\n\n题目：\n${qText}\n\n审题：\n${JSON.stringify(payload.qAnalysis)}\n\n定位：\n${JSON.stringify(payload.locate)}\n\n解题：\n${JSON.stringify({ items: solvedItems })}`,
+            { maxTokens: 8192, userId: uid },
+          )
+        ).data;
+        const trace = [
+          { stage: "solve", ok: true, note: `逐题解题 ${solvedItems.length} 题完成` },
+          {
             stage: "review",
-            ok: pass,
-            note: pass ? "校验通过" : `校验打回：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
-          });
-          if (pass) break;
-          fixNote = `\n\n校验官打回意见（请修正后重新解题）：\n${JSON.stringify(reviewData.issues ?? [])}`;
-        }
-        await sanitizeMethodRefs(solveData!.items);
-        payload.solved = solveData!.items;
+            ok: reviewData.pass === true,
+            note:
+              reviewData.pass === true
+                ? "校验通过"
+                : `校验留疑（不重跑，供学生参考）：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
+          },
+        ];
+        const solveData = { items: solvedItems };
+        await sanitizeMethodRefs(solveData.items);
+        payload.solved = solveData.items;
         payload.review = reviewData;
         payload.trace = trace;
         payload.modelSolve = lastModel;
@@ -234,7 +257,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
         // 判分：官方答案为唯一基准（officialOf 收口），AI 答案仅作无官方时的降级
         if (job.answers) {
           const verdicts: Record<string, boolean> = {};
-          for (const item of solveData!.items as { qNo: number; answer: string }[]) {
+          for (const item of solveData.items as { qNo: number; answer: string }[]) {
             const q = content.questions.find((x) => x.qNo === item.qNo);
             const mine = q ? job.answers[q.key] : undefined;
             if (q && mine) {
@@ -248,7 +271,7 @@ export async function runPipelineJob(jobId: number): Promise<void> {
         payload.officialAnswers = content.questions.map((q) => ({
           qNo: q.qNo,
           official: q.answer ?? null,
-          ai: (solveData!.items as { qNo: number; answer: string }[]).find((s) => s.qNo === q.qNo)?.answer ?? null,
+          ai: (solveData.items as { qNo: number; answer: string }[]).find((s) => s.qNo === q.qNo)?.answer ?? null,
         }));
         await setStage("solve", "ok", { elapsedMs: Date.now() - t0 });
       } catch (e) {

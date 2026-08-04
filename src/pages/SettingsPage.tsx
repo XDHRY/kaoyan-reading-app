@@ -21,15 +21,50 @@ const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 function BindingsPanel() {
   const utils = trpc.useUtils();
   const { user } = useUser();
-  const [personal, setPersonal] = useState(false);
+  const { toast } = useToast();
+  const isAdmin = user?.role === "admin";
+  const [personal, setPersonal] = useState(!isAdmin);
   const { data: channels } = trpc.channel.list.useQuery();
   const { data: bindings } = trpc.channel.listBindings.useQuery();
-  const setBinding = trpc.channel.setBinding.useMutation({
-    onSuccess: () => utils.channel.listBindings.invalidate(),
+  const { data: routeMap } = trpc.channel.routeMap.useQuery();
+  const setBindings = trpc.channel.setBindings.useMutation({
+    onSuccess: (r) => {
+      utils.channel.listBindings.invalidate();
+      utils.channel.routeMap.invalidate();
+      setDraft({});
+      toast(`已保存 ${r.count} 项绑定配置`, "ok");
+    },
+    onError: (e) => toast(e.message, "warn"),
   });
-  const removeBinding = trpc.channel.removeBinding.useMutation({
-    onSuccess: () => utils.channel.listBindings.invalidate(),
-  });
+
+  /** 草稿：role -> "cid::model" | ""（跟随全局）；只存被改过的行 */
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [applyAll, setApplyAll] = useState("");
+  const dirtyCount = Object.keys(draft).length;
+
+  const currentOf = (roleId: string) =>
+    personal
+      ? bindings?.find((x) => x.role === roleId && x.userId === user?.id)
+      : bindings?.find((x) => x.role === roleId && x.userId === null);
+  const valueOf = (roleId: string) => {
+    if (roleId in draft) return draft[roleId];
+    const b = currentOf(roleId);
+    return b ? `${b.channelId}::${b.model}` : "";
+  };
+
+  const SOURCE_ZH: Record<string, string> = {
+    personal: "个人覆盖", global: "全站绑定", default: "默认回落", any: "任意可用",
+  };
+
+  const save = () => {
+    const items = Object.entries(draft).map(([role, v]) => {
+      if (!v) return { role, binding: null };
+      const [cid, model] = v.split("::");
+      return { role, binding: { channelId: Number(cid), model } };
+    });
+    if (!items.length) return;
+    setBindings.mutate({ items, personal });
+  };
 
   return (
     <PaperCard className="p-5">
@@ -37,79 +72,134 @@ function BindingsPanel() {
         <div className="font-bold text-[17px]">智能体模型绑定</div>
         {user && (
           <label className="flex items-center gap-1.5 text-[13px] text-[var(--ink-2)] cursor-pointer">
-            <input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={personal}
+              onChange={(e) => { setPersonal(e.target.checked); setDraft({}); }}
+            />
             配置我的个人覆盖（仅对我生效）
           </label>
         )}
       </div>
-      <p className="text-[13px] text-[var(--ink-3)] mb-4">
-        每个 AI 角色可单独绑定不同渠道的不同模型，并可覆盖思考强度——粗活用低配省钱，校验用顶配拉满。
-        {personal && <span className="text-[var(--vermilion)]"> 当前正在编辑你的个人覆盖。</span>}
+      <p className="text-[13px] text-[var(--ink-3)] mb-3">
+        每个 AI 角色可单独绑定不同渠道的不同模型——粗活用低配省钱，校验用顶配拉满。
+        改动先存草稿，点「保存绑定配置」一次生效。
+        {personal
+          ? <span className="text-[var(--vermilion)]"> 当前正在编辑你的个人覆盖。</span>
+          : isAdmin
+            ? <span className="text-[var(--vermilion)]"> 当前正在编辑全站绑定（影响所有用户）。</span>
+            : null}
       </p>
+
+      {/* 一键套用：把同一渠道模型铺到全部对话角色（进草稿，仍需保存） */}
+      <div className="flex flex-wrap items-center gap-2 mb-4 rounded-[2px] border border-dashed border-[var(--line)] px-3 py-2.5 bg-[var(--paper-deep)]/40">
+        <span className="text-[13px] font-bold shrink-0">一键套用</span>
+        <select
+          className="flex-1 min-w-[220px] bg-transparent border border-[var(--line)] rounded-[2px] px-2 py-1.5 text-[13px] outline-none cursor-pointer"
+          value={applyAll}
+          onChange={(e) => setApplyAll(e.target.value)}
+        >
+          <option value="">选一个渠道 + 模型…</option>
+          {(channels ?? []).filter((c) => c.kind === "chat" && c.enabled).map((c) => (
+            <optgroup key={c.id} label={`${c.name}${c.userId ? "（我的个人节点）" : "（全站）"}`}>
+              {c.models.map((m) => (
+                <option key={`${c.id}::${m}`} value={`${c.id}::${m}`}>{m}</option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <button
+          disabled={!applyAll}
+          onClick={() => {
+            const next = { ...draft };
+            for (const r of BINDING_ROLES) if (r.kind === "chat") next[r.id] = applyAll;
+            setDraft(next);
+            toast("已填入草稿，请点下方「保存绑定配置」生效", "ok");
+          }}
+          className="px-3.5 py-1.5 border border-[var(--ink)] rounded-[2px] text-[13px] font-bold disabled:opacity-40"
+        >
+          应用到全部对话角色
+        </button>
+      </div>
+
       <div className="space-y-3">
         {BINDING_ROLES.map((r) => {
-          const b = personal
-            ? bindings?.find((x) => x.role === r.id && x.userId === user?.id)
-            : bindings?.find((x) => x.role === r.id && x.userId === null);
           const chs = (channels ?? []).filter((c) => c.kind === r.kind && c.enabled);
-          const isChat = r.kind === "chat";
+          const route = routeMap?.find((x) => x.role === r.id);
+          const dirty = r.id in draft;
           return (
-            <div key={r.id} className="flex flex-wrap items-center gap-3 py-2 border-b border-[var(--line)] last:border-b-0">
-              <div className="w-40 shrink-0">
-                <div className="font-bold text-[14.5px]">{r.name}</div>
-                <div className="meta-label">{r.id}</div>
-              </div>
-              <select
-                className="flex-1 min-w-[240px] bg-transparent border border-[var(--line)] rounded-[2px] px-2 py-1.5 text-[13.5px] outline-none cursor-pointer"
-                value={b ? `${b.channelId}::${b.model}` : ""}
-                onChange={(e) => {
-                  if (!e.target.value) {
-                    if (b) removeBinding.mutate({ role: r.id, personal });
-                    return;
-                  }
-                  const [cid, model] = e.target.value.split("::");
-                  if (cid && model) {
-                    setBinding.mutate({ role: r.id, channelId: Number(cid), model, reasoningEffort: (b?.reasoningEffort ?? null) as (typeof EFFORTS)[number] | null, personal });
-                  }
-                }}
-              >
-                <option value="">跟随全局默认</option>
-                {chs.map((c) => (
-                  <optgroup key={c.id} label={`${c.name}${c.userId ? "（我的个人节点）" : "（全站）"}`}>
-                    {c.models.map((m) => (
-                      <option key={`${c.id}::${m}`} value={`${c.id}::${m}`}>
-                        {m}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-              {isChat && (
+            <div key={r.id} className="py-2 border-b border-[var(--line)] last:border-b-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="w-40 shrink-0">
+                  <div className="font-bold text-[14.5px]">{r.name}</div>
+                  <div className="meta-label">{r.id}</div>
+                </div>
                 <select
-                  title="思考强度覆盖：跟随渠道默认或指定档位"
-                  className="w-[150px] bg-transparent border border-[var(--line)] rounded-[2px] px-2 py-1.5 text-[13px] outline-none cursor-pointer"
-                  value={b?.reasoningEffort ?? ""}
-                  disabled={!b}
+                  className={`flex-1 min-w-[240px] bg-transparent border rounded-[2px] px-2 py-1.5 text-[13.5px] outline-none cursor-pointer ${dirty ? "border-[var(--vermilion)]" : "border-[var(--line)]"}`}
+                  value={valueOf(r.id)}
                   onChange={(e) => {
-                    if (!b) return;
-                    setBinding.mutate({
-                      role: r.id,
-                      channelId: b.channelId,
-                      model: b.model,
-                      reasoningEffort: (e.target.value || null) as (typeof EFFORTS)[number] | null,
-                      personal,
+                    const v = e.target.value;
+                    setDraft((d) => {
+                      const b = currentOf(r.id);
+                      const orig = b ? `${b.channelId}::${b.model}` : "";
+                      const next = { ...d };
+                      if (v === orig) delete next[r.id];
+                      else next[r.id] = v;
+                      return next;
                     });
                   }}
                 >
-                  <option value="">思考·跟随渠道</option>
-                  {EFFORTS.map((x) => (
-                    <option key={x} value={x}>思考·{x}</option>
+                  <option value="">跟随全局默认</option>
+                  {chs.map((c) => (
+                    <optgroup key={c.id} label={`${c.name}${c.userId ? "（我的个人节点）" : "（全站）"}`}>
+                      {c.models.map((m) => (
+                        <option key={`${c.id}::${m}`} value={`${c.id}::${m}`}>{m}</option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
+                {dirty && <span className="meta-label text-[var(--vermilion)] shrink-0">未保存</span>}
+              </div>
+              {/* 实际路由：此刻这个角色真正会打到哪里 */}
+              {route && route.channelName && (
+                <div className="mt-1 ml-0 md:ml-[172px] flex items-center gap-1.5 text-[12px] text-[var(--ink-3)]">
+                  <span>实际路由 →</span>
+                  <span className="font-bold text-[var(--ink-2)]">{route.channelName} / {route.model}</span>
+                  <span className={`meta-label border px-1 py-0.5 ${
+                    route.source === "personal"
+                      ? "border-[var(--bamboo)] text-[var(--bamboo)]"
+                      : route.source === "global"
+                        ? "border-[var(--line)] text-[var(--ink-3)]"
+                        : "border-dashed border-[var(--line)] text-[var(--ink-3)]"
+                  }`}>
+                    {SOURCE_ZH[route.source ?? ""] ?? "未配置"}
+                  </span>
+                </div>
               )}
             </div>
           );
         })}
+      </div>
+
+      <div className="mt-4 flex items-center gap-3 flex-wrap">
+        <button
+          onClick={save}
+          disabled={!dirtyCount || setBindings.isPending}
+          className="px-5 py-2.5 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[14.5px] disabled:opacity-40"
+        >
+          {setBindings.isPending ? "保存中…" : `保存绑定配置${dirtyCount ? `（${dirtyCount} 项改动）` : ""}`}
+        </button>
+        {dirtyCount > 0 && (
+          <button
+            onClick={() => setDraft({})}
+            className="px-4 py-2 border border-[var(--line)] rounded-[2px] text-[13.5px]"
+          >
+            放弃修改
+          </button>
+        )}
+        <span className="text-[12px] text-[var(--ink-3)]">
+          {dirtyCount ? "改动还未保存——保存前不会生效。" : "所有改动已生效。「实际路由」即此刻真实生效的渠道。"}
+        </span>
       </div>
     </PaperCard>
   );

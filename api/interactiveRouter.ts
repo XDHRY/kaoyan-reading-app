@@ -27,6 +27,15 @@ function payloadOf(analysis: { payload: unknown } | undefined): Record<string, u
   return (analysis?.payload ?? {}) as Record<string, unknown>;
 }
 
+/** 归档产物键名双拼写兼容：旧 saveResult 路径写 qAnalysis/locate，
+ *  流水线归档写 questionAnalysis/locateResult——两种历史数据都要能读。 */
+function qAnalysisOf(p: Record<string, unknown>): QAnalysis[] {
+  return ((p.qAnalysis ?? p.questionAnalysis) as QAnalysis[] | undefined) ?? [];
+}
+function locateOf(p: Record<string, unknown>): LocateItem[] {
+  return ((p.locate ?? p.locateResult) as LocateItem[] | undefined) ?? [];
+}
+
 export const interactiveRouter = createRouter({
   /** 某内容是否已具备参与式解题的分析产物（前端决定入口可用性） */
   availability: privateQuery
@@ -40,7 +49,7 @@ export const interactiveRouter = createRouter({
       const p = payloadOf(row);
       return {
         ready: !!row,
-        qCount: ((p.qAnalysis as QAnalysis[]) ?? []).length,
+        qCount: qAnalysisOf(p).length,
         title: input.kind === "exam" ? undefined : undefined,
       };
     }),
@@ -57,7 +66,7 @@ export const interactiveRouter = createRouter({
         where: and(eq(analyses.source, input.kind), eq(analyses.passageId, input.refId)),
         orderBy: desc(analyses.id),
       });
-      const qa = ((payloadOf(row).qAnalysis as QAnalysis[]) ?? []).find((x) => x.qNo === input.qNo);
+      const qa = qAnalysisOf(payloadOf(row)).find((x) => x.qNo === input.qNo);
       return {
         stem: q.stem,
         options: q.options,
@@ -77,7 +86,7 @@ export const interactiveRouter = createRouter({
         where: and(eq(analyses.source, input.kind), eq(analyses.passageId, input.refId)),
         orderBy: desc(analyses.id),
       });
-      const loc = ((payloadOf(row).locate as LocateItem[]) ?? []).find((x) => x.qNo === input.qNo);
+      const loc = locateOf(payloadOf(row)).find((x) => x.qNo === input.qNo);
       return {
         paraCount: content.paragraphs.length,
         ref: loc ? { paraNo: loc.paraNo ?? null, evidence: loc.evidence ?? "", evidenceZh: loc.evidenceZh ?? "", locateLogic: loc.locateLogic ?? "" } : null,

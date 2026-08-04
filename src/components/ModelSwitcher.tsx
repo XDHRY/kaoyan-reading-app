@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { trpc } from "@/providers/trpc";
+import { useUser } from "@/hooks/useUser";
 
 /**
  * 全局模型选择窗口：对话模型 + 绘图模型，按渠道分组
@@ -15,8 +16,13 @@ export function ModelSwitcher() {
 
   const chatChannels = (channels ?? []).filter((c) => c.kind === "chat" && c.enabled);
   const imageChannels = (channels ?? []).filter((c) => c.kind === "image" && c.enabled);
-  const chatBinding = bindings?.find((b) => b.role === "default_chat");
-  const imageBinding = bindings?.find((b) => b.role === "default_image");
+  const { user } = useUser();
+  // 优先显示自己的个人覆盖，没有才回落全站绑定（管理员的 listBindings 含他人绑定，不能直接 find）
+  const mine = (role: string) =>
+    bindings?.find((b) => b.role === role && b.userId === user?.id) ??
+    bindings?.find((b) => b.role === role && b.userId === null);
+  const chatBinding = mine("default_chat");
+  const imageBinding = mine("default_image");
 
   const [chatSel, setChatSel] = useState("");
   const [imageSel, setImageSel] = useState("");
@@ -29,7 +35,9 @@ export function ModelSwitcher() {
   const pick = (value: string, role: string) => {
     const [cid, model] = value.split("::");
     if (!cid || !model) return;
-    setBinding.mutate({ role, channelId: Number(cid), model });
+    // 快速切换只写个人覆盖——普通用户无权写全站绑定（会被服务端拒），
+    // 管理员在此处切换也不应顺手改掉全站默认（全站绑定请到设置中心改）。
+    setBinding.mutate({ role, channelId: Number(cid), model, personal: true });
   };
 
   const renderOptions = (chs: typeof chatChannels) =>

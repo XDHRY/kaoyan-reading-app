@@ -22,6 +22,8 @@ export interface SentPopData {
   fullZh?: string;
   grammar?: { point: string; explain: string }[];
   steps?: string[];
+  /** 意群串联：按英文原序顺读，每步只加一个意群并说明与上文关系 */
+  flow?: string[];
 }
 
 interface SentPop {
@@ -185,6 +187,14 @@ export function ArticleReader({ paragraphs, kind, refId, vocabPassageId, headerL
                                   <span className="meta-label mb-1.5 block">三步拆解过程</span>
                                   <ol className="space-y-1 list-decimal list-inside text-[var(--ink-2)]">
                                     {sentPop.data.steps.map((st, j) => <li key={j}>{st}</li>)}
+                                  </ol>
+                                </span>
+                              )}
+                              {sentPop.data.flow && sentPop.data.flow.length > 0 && (
+                                <span className="block rounded-[2px] border-l-[3px] border-[var(--vermilion)] bg-[var(--vermilion)]/5 p-3">
+                                  <span className="meta-label mb-1.5 block !text-[var(--vermilion)]">意群串联 · 考场顺读法</span>
+                                  <ol className="space-y-1 list-decimal list-inside text-[var(--ink-2)]">
+                                    {sentPop.data.flow.map((f, j) => <li key={j}>{f}</li>)}
                                   </ol>
                                 </span>
                               )}

@@ -70,7 +70,6 @@ async function loadPassage(id: number) {
 }
 
 // 提示词统一收口到 agentCore.FALLBACK_PROMPTS（单一事实源，两处路由共用）
-const MAX_RETRY = 2;
 
 export const agentRouter = createRouter({
   /** 启动解析任务（后台执行，立即返回任务号；同一用户同篇未完成任务复用） */
@@ -398,42 +397,46 @@ export const agentRouter = createRouter({
       const qText = qs
         .map((q) => `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`)
         .join("\n\n");
-      const locateCtx = buildLocateContext(passage.paragraphs, input.locateResult);
-      const baseUser = `文章：\n${passageText(passage)}\n\n题目：\n${qText}\n\n审题结果：\n${JSON.stringify(input.questionAnalysis)}\n\n定位结果：\n${JSON.stringify(input.locateResult)}\n\n定位与上下文窗口（判断词义/指代/态度必须参考）：\n${locateCtx}`;
-
-      let solveData: { items: unknown[] } | null = null;
-      let reviewData: Record<string, unknown> = { pass: true, issues: [], comment: "" };
+      // v5.9：逐题解题 + 校验官单次复核。废除批量解题与打回重解循环——
+      // 5 题批量一次 6~8 分钟、打回重跑最多 3 轮，是解题阶段卡 10 分钟超限的根因。
+      const solveItems: Record<string, unknown>[] = [];
       const trace: { stage: string; ok: boolean; note: string }[] = [];
       let lastModel = "";
-      let fixNote = "";
 
-      for (let attempt = 0; attempt <= MAX_RETRY; attempt++) {
+      for (const q of qs) {
+        const qaItem = input.questionAnalysis.find((x) => Number(x.qNo) === q.qNo) ?? {};
+        const lcItem = input.locateResult.find((x) => Number(x.qNo) === q.qNo) ?? {};
+        const thisCtx = buildLocateContext(passage.paragraphs, [lcItem]);
+        const thisQText = `第${q.qNo}题：${q.stem}\n${q.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n")}`;
+        const userMsg = `文章：\n${passageText(passage)}\n\n${thisQText}\n\n本题审题结果：\n${JSON.stringify(qaItem)}\n\n本题定位结果：\n${JSON.stringify(lcItem)}\n\n本题定位与上下文窗口（判断词义/指代/态度必须参考）：\n${thisCtx}`;
         const solved = await chatJson<Record<string, unknown>>(
           "agent_solver",
           solverSystem,
-          baseUser + fixNote,
-          { maxTokens: 16384, userId: uid },
+          userMsg,
+          { maxTokens: 8192, userId: uid },
         );
-        solveData = { items: extractItems(solved.data, "解题结果") };
+        const item = extractItems(solved.data, "解题结果")[0];
+        if (!item || typeof item !== "object") throw new Error(`第${q.qNo}题解题结果为空`);
+        (item as Record<string, unknown>).qNo = q.qNo;
+        solveItems.push(item as Record<string, unknown>);
         lastModel = solved.model;
-        trace.push({ stage: "solve", ok: true, note: attempt === 0 ? "首次解题" : `第${attempt}次打回重解` });
-
-        const reviewed = await chatJson<Record<string, unknown>>(
-          "agent_reviewer",
-          reviewerSystem,
-          `文章：\n${passageText(passage)}\n\n题目：\n${qText}\n\n审题：\n${JSON.stringify(input.questionAnalysis)}\n\n定位：\n${JSON.stringify(input.locateResult)}\n\n解题：\n${JSON.stringify(solveData)}`,
-          { maxTokens: 16384 },
-        );
-        reviewData = reviewed.data;
-        const pass = reviewData.pass === true;
-        trace.push({
-          stage: "review",
-          ok: pass,
-          note: pass ? "校验通过" : `校验打回：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
-        });
-        if (pass) break;
-        fixNote = `\n\n校验官打回意见（请修正后重新解题）：\n${JSON.stringify(reviewData.issues ?? [])}`;
       }
+      trace.push({ stage: "solve", ok: true, note: `逐题解题 ${solveItems.length} 题完成` });
+
+      const reviewed = await chatJson<Record<string, unknown>>(
+        "agent_reviewer",
+        reviewerSystem,
+        `文章：\n${passageText(passage)}\n\n题目：\n${qText}\n\n审题：\n${JSON.stringify(input.questionAnalysis)}\n\n定位：\n${JSON.stringify(input.locateResult)}\n\n解题：\n${JSON.stringify({ items: solveItems })}`,
+        { maxTokens: 8192, userId: uid },
+      );
+      const reviewData = reviewed.data;
+      const pass = reviewData.pass === true;
+      trace.push({
+        stage: "review",
+        ok: pass,
+        note: pass ? "校验通过" : `校验留疑（不重跑，供学生参考）：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
+      });
+      const solveData: { items: unknown[] } = { items: solveItems };
 
       // 用户答案对错判定：官方答案为唯一基准，AI 答案仅作降级
       const verdicts: Record<string, boolean> = {};

@@ -308,6 +308,96 @@ export const channelRouter = createRouter({
       return { ok: true };
     }),
 
+  /** 批量保存绑定（草稿式编辑一次落库；null 项表示删除该角色绑定=跟随全局） */
+  setBindings: privateQuery
+    .input(
+      z.object({
+        items: z
+          .array(
+            z.object({
+              role: z.string(),
+              binding: z
+                .object({
+                  channelId: z.number(),
+                  model: z.string().min(1),
+                  reasoningEffort: effortEnum.nullable().optional(),
+                })
+                .nullable(),
+            }),
+          )
+          .max(32),
+        personal: z.boolean().default(false),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      const userId = input.personal ? (ctx.user?.id ?? null) : null;
+      if (input.personal && !userId) throw new Error("请先登录再设置个人绑定");
+      if (!input.personal && !isAdmin(ctx)) throw new Error("全站绑定仅管理员可管理");
+      for (const item of input.items) {
+        const scope = userId
+          ? and(eq(bindings.role, item.role), eq(bindings.userId, userId))
+          : and(eq(bindings.role, item.role), isNull(bindings.userId));
+        if (!item.binding) {
+          await db.delete(bindings).where(scope);
+          continue;
+        }
+        const target = await db.query.channels.findFirst({ where: eq(channels.id, item.binding.channelId) });
+        if (!target) throw new Error(`渠道不存在（角色 ${item.role}）`);
+        if (userId && target.userId !== null && target.userId !== userId) {
+          throw new Error("不能绑定他人的个人节点");
+        }
+        const existing = await db.query.bindings.findFirst({ where: scope });
+        if (existing) {
+          await db
+            .update(bindings)
+            .set({
+              channelId: item.binding.channelId,
+              model: item.binding.model,
+              reasoningEffort: item.binding.reasoningEffort ?? null,
+            })
+            .where(eq(bindings.id, existing.id));
+        } else {
+          await db.insert(bindings).values({
+            role: item.role,
+            channelId: item.binding.channelId,
+            model: item.binding.model,
+            reasoningEffort: item.binding.reasoningEffort ?? null,
+            userId,
+          });
+        }
+      }
+      return { ok: true, count: input.items.length };
+    }),
+
+  /** 实际路由一览：每个角色此刻真正会打到哪个渠道哪个模型、命中来源（个人/全站/默认）。
+   *  纯 DB 解析无 LLM 调用——解决"我绑了个人 API 到底有没有生效"的黑盒感。 */
+  routeMap: privateQuery.query(async ({ ctx }) => {
+    const { BINDING_ROLES } = await import("@contracts/constants");
+    const out: {
+      role: string;
+      kind: string;
+      source: "personal" | "global" | "default" | "any" | null;
+      channelId: number | null;
+      channelName: string | null;
+      model: string | null;
+      reasoningEffort: string | null;
+    }[] = [];
+    for (const r of BINDING_ROLES) {
+      const resolved = await resolveBinding(r.id, r.kind as "chat" | "image", ctx.user?.id);
+      out.push({
+        role: r.id,
+        kind: r.kind,
+        source: resolved?.source ?? null,
+        channelId: resolved?.channel.id ?? null,
+        channelName: resolved?.channel.name ?? null,
+        model: resolved?.model ?? null,
+        reasoningEffort: resolved?.reasoningEffort ?? null,
+      });
+    }
+    return out;
+  }),
+
   /** 供内部 Agent 使用：按角色取渠道+模型（含完整 key，不出服务端） */
   resolve: privateQuery
     .input(z.object({ role: z.string(), kind: z.enum(["chat", "image"]).default("chat") }))
