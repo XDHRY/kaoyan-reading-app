@@ -58,18 +58,3 @@ verifier/           验收标准（v1…vN/CRITERIA.md）+ 运行记录（runs/�
 测试脚本在 `/mnt/agents/tmp_tests/`（随环境），trpc_call 助手在技能目录。
 核心套件：`test_v5_api`（76）· `test_v51_api`（35：定制卷/跟我练）· `test_v53_api`（22：工单公告）· `roleplay_v52`（36：三角色遍历）· `smoke_v5/v51/v53/manual`（Playwright 共 73）· `quality_review`（92 量规）。
 每次交付：全量回归 + 干净树部署模拟（git archive → 构建 → 启动 → 健康检查）。
-
-## 完整数据库快照
-
-`db/full_dump.json` 是本仓库配套的全量数据库导出（31 张表，含真题语料、SOP 知识库、方法条款、公告等全部内容数据）。
-安全说明：导出前已做不可逆脱敏——所有用户名匿名化、密码/密保哈希随机化（无法登录，请重新注册）、会话令牌随机化、渠道 API key 全部抹除（需在设置中心重新配置）。
-
-全新部署还原步骤：
-
-```bash
-cp .env.example .env          # 填好 DATABASE_URL（空库）
-node dist/boot.js             # 首次启动自动建表（迁移幂等）
-node scripts_restore_dump.mjs # 导入全量数据
-```
-
-注意：还原脚本会**追加**数据，请只对空库执行；迁移记录表已排除在快照外（由自举迁移自身管理）。
