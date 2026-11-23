@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { methodClauses, sentenceAnalyses, analyses } from "@db/schema";

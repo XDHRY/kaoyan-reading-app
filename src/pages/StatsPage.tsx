@@ -205,7 +205,7 @@ function EmptyHint({ text }: { text: string }) {
 
 /** 分源子模块卡：真题 / AI 生题 独立评估 */
 function SourceCard({ title, enLabel, seal, s }: { title: string; enLabel: string; seal: string; s: SourceStats }) {
-  const typeZh = new Map(Q_TYPES.map((t) => [t.id, t.name]));
+  const typeZh = new Map<string, string>(Q_TYPES.map((t) => [t.id, t.name]));
   const empty = s.sessions === 0;
   return (
     <PaperCard>

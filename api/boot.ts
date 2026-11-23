@@ -9,17 +9,28 @@ const app = new Hono<{ Bindings: HttpBindings }>();
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 
-/** 安全响应头（源站直出，不依赖 CDN）：CSP 放行内联样式（Tailwind 运行时类必需），脚本严格 self */
+/** 安全响应头（源站直出，不依赖 CDN）：CSP 放行内联样式（Tailwind 运行时类必需），脚本严格 self。
+ *  嵌入策略分两类：
+ *  - API/静态资源：frame-ancestors 'self' + X-Frame-Options: SAMEORIGIN，严格禁止外站嵌入；
+ *  - HTML 页面：frame-ancestors 白名单 'self' + Kimi 系父页面（www.kimi.com / kimi.com / *.kimi.site），
+ *    且不再发送 X-Frame-Options——按 MDN，frame-ancestors 存在时 XFO 被忽略，
+ *    两者并存只会在旧实现上产生冲突；生产站点需要能被 Kimi 工作台 iframe 嵌入。 */
+const CSP_BASE =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'";
+const KIMI_ANCESTORS = "https://www.kimi.com https://kimi.com https://*.kimi.site";
 app.use("*", async (c, next) => {
   await next();
   c.header("X-Content-Type-Options", "nosniff");
-  c.header("X-Frame-Options", "SAMEORIGIN");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  c.header(
-    "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
-  );
+  const isHtml = (c.res.headers.get("content-type") ?? c.req.path).includes("text/html");
+  if (isHtml) {
+    c.header("Content-Security-Policy", `${CSP_BASE}; frame-ancestors 'self' ${KIMI_ANCESTORS}`);
+    // HTML 不再发送 X-Frame-Options（frame-ancestors 已覆盖且优先，避免旧实现冲突）
+  } else {
+    c.header("Content-Security-Policy", `${CSP_BASE}; frame-ancestors 'self'`);
+    c.header("X-Frame-Options", "SAMEORIGIN");
+  }
 });
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({

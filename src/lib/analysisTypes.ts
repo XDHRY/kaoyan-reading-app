@@ -97,6 +97,8 @@ export interface PipelineResult {
   trace: { stage: string; ok: boolean; note: string }[];
   verdicts: Record<string, boolean>;
   modelsUsed: string[];
+  /** 质量门 v6：pass=false 表示定位契约/条款引用校验未过（不影响官方判分） */
+  qualityGate: { pass: boolean; issues?: { qNo: number; field: string; detail: string }[]; strippedRefs?: number; note?: string } | null;
 }
 
 export function resultFromPayload(payload: Record<string, unknown>): PipelineResult {
@@ -117,5 +119,6 @@ export function resultFromPayload(payload: Record<string, unknown>): PipelineRes
     trace: (payload.trace as { stage: string; ok: boolean; note: string }[]) ?? [],
     verdicts: (payload.verdicts as Record<string, boolean>) ?? {},
     modelsUsed: models,
+    qualityGate: (payload.qualityGate as PipelineResult["qualityGate"]) ?? null,
   };
 }

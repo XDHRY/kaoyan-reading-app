@@ -436,7 +436,7 @@ export default function PracticePage() {
                 <div className="flex items-center justify-center gap-3 text-[13.5px]">
                   {done ? (
                     <span>
-                      本次得分 <b className="text-[var(--vermilion)]">{Object.values(verdicts).filter(Boolean).length} / {questions.length}</b>
+                      官方判分 <b className="text-[var(--vermilion)]">{Object.values(verdicts).filter(Boolean).length} / {questions.length}</b>
                       <span className="text-[var(--ink-3)] ml-2">面板已折叠，点右上角展开</span>
                     </span>
                   ) : running ? (
@@ -469,7 +469,7 @@ export default function PracticePage() {
                       <p className="font-bold text-[17px] mb-1">
                         {Object.keys(verdicts).length > 0 ? (
                           <>
-                            本次得分：
+                            官方判分：
                             <span className="text-[var(--vermilion)] text-[24px] mx-1">
                               {Object.values(verdicts).filter(Boolean).length} / {questions.length}
                             </span>
@@ -478,9 +478,40 @@ export default function PracticePage() {
                           <span className="text-[15px] text-[var(--ink-2)]">历史解析回看{historyModel ? ` · ${historyModel.split(" | ")[0]}` : ""}</span>
                         )}
                       </p>
+                      {Object.keys(verdicts).length > 0 && (
+                        <p className="text-[12px] text-[var(--ink-3)] mb-2">以官方答案为唯一判分基准 · AI 答案仅作无官方答案时的降级参考</p>
+                      )}
+                      {(() => {
+                        // 质量门 v6：新任务看 qualityGate；历史任务（无该字段）回退看校验官 pass
+                        const gate = result?.qualityGate ?? null;
+                        const gateFail = gate ? gate.pass === false : (result?.review as { pass?: boolean } | null)?.pass === false;
+                        if (!gateFail) return null;
+                        return (
+                          <div className="mb-3 border border-[var(--vermilion)]/60 bg-[var(--vermilion)]/5 rounded-[2px] px-3 py-2 text-left">
+                            <p className="text-[13.5px] text-[var(--vermilion)] font-bold">教学质量校验未通过 · 需要重试</p>
+                            <p className="text-[12.5px] text-[var(--ink-2)] mt-0.5">
+                              定位证据或条款引用不合规（不影响上方官方判分）。重试只重修受影响题，结构与审题不重烧。
+                            </p>
+                            {gate?.issues && gate.issues.length > 0 && (
+                              <ul className="text-[12px] text-[var(--ink-3)] mt-1 list-disc list-inside">
+                                {gate.issues.map((it, i) => (
+                                  <li key={i}>第{it.qNo}题 · {it.field}：{it.detail}</li>
+                                ))}
+                              </ul>
+                            )}
+                            <button
+                              onClick={() => { savedJobRef.current = null; setResult(null); void retry(); }}
+                              disabled={retrying}
+                              className="mt-2 px-3 py-1 border border-[var(--vermilion)] text-[var(--vermilion)] rounded-[2px] text-[13px] hover:bg-[var(--vermilion)]/10 disabled:opacity-50"
+                            >
+                              {retrying ? "重试中……" : "重试校验"}
+                            </button>
+                          </div>
+                        );
+                      })()}
                       {result?.review && (
                         <p className="text-[13.5px] text-[var(--ink-2)] mb-2">
-                          校验官总评：{String((result.review as { comment?: string }).comment ?? "通过")}
+                          教学质量校验（不影响得分）：{String((result.review as { comment?: string }).comment ?? "通过")}
                         </p>
                       )}
                       {result && result.trace.length > 0 && (

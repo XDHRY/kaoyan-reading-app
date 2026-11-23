@@ -16,8 +16,6 @@ function systemTheme(): "light" | "dark" {
   }
 }
 
-const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
-
 function BindingsPanel() {
   const utils = trpc.useUtils();
   const { user } = useUser();
