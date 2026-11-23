@@ -4,7 +4,6 @@ import type { HttpBindings } from "@hono/node-server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
-import { env } from "./lib/env";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
 
@@ -34,7 +33,10 @@ app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 
 export default app;
 
-if (env.isProduction) {
+// 监听门槛：只要不是 vite 开发中间件模式（dev 由 vite.config 的 devServer 托管，不自行监听），
+// 一律起监听。这样 `node dist/boot.js` 不带 NODE_ENV（部分发布平台的默认姿势）也能正常服务，
+// 不会再静默退出导致"网站无法发布"。
+if (process.env.NODE_ENV !== "development") {
   const { serve } = await import("@hono/node-server");
   const { serveStaticFiles } = await import("./lib/vite");
   serveStaticFiles(app);

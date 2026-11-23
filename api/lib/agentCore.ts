@@ -311,11 +311,13 @@ export async function chatJson<T>(
       });
     } catch (e) {
       lastErr = e instanceof Error ? e : new Error(String(e));
-      // 偶发的内容审计误判 / 限流 / 网关错误：指数退避（2s→5s）后原样重试，
-      // 给上游限流窗口留出恢复时间，避免固定短间隔反复撞击
+      // 偶发的内容审计误判 / 限流 / 网关错误：指数退避后原样重试，
+      // 给上游限流窗口留出恢复时间，避免固定短间隔反复撞击；
+      // 429/5xx 多为账号池级限流（窗口分钟级），用 15s→40s 长退避；403 内容审计保持短退避
       if (attempt < 2 && /\(403\)|内容审计|\(429\)|\(5\d\d\)|超时|timed? ?out/i.test(lastErr.message)) {
         messages = baseMessages;
-        await new Promise((r) => setTimeout(r, attempt === 0 ? 2000 : 5000));
+        const longWait = /\(429\)|\(5\d\d\)/.test(lastErr.message);
+        await new Promise((r) => setTimeout(r, attempt === 0 ? (longWait ? 15000 : 2000) : (longWait ? 40000 : 5000)));
         continue;
       }
       throw lastErr;
