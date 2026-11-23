@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { eq, desc } from "drizzle-orm";
+import { and, eq, desc } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
@@ -75,7 +75,10 @@ export const exportRouter = createRouter({
         if (existingWords.has(v.word)) {
           report.vocab.skip++;
           if (input.strategy === "overwrite" && !input.dryRun) {
-            await db.update(vocabItems).set({ zh: v.zh ?? "", familiarity: v.familiarity ?? 0 }).where(eq(vocabItems.userId, uid));
+            await db
+              .update(vocabItems)
+              .set({ zh: v.zh ?? "", familiarity: v.familiarity ?? 0 })
+              .where(and(eq(vocabItems.userId, uid), eq(vocabItems.word, v.word)));
           }
           continue;
         }
@@ -103,8 +106,14 @@ export const exportRouter = createRouter({
       }
 
       const insights = (b.wrongInsights as { errorType?: string; content?: string; status?: string }[] | undefined) ?? [];
+      const existingInsights = new Set(
+        (await db.select({ content: wrongInsights.content }).from(wrongInsights).where(eq(wrongInsights.userId, uid))).map(
+          (r) => r.content,
+        ),
+      );
       for (const i of insights) {
         if (!i.content) continue;
+        if (existingInsights.has(i.content)) continue; // 幂等：同内容感悟不重复入册
         report.insights.add++;
         if (!input.dryRun) {
           await db.insert(wrongInsights).values({
@@ -114,6 +123,7 @@ export const exportRouter = createRouter({
             content: i.content,
             status: i.status === "understood" ? "understood" : "attention",
           });
+          existingInsights.add(i.content);
         }
       }
       return { dryRun: input.dryRun, report };

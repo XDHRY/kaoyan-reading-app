@@ -112,6 +112,18 @@ export const agentRouter = createRouter({
         orderBy: desc(pipelineJobs.id),
       });
       if (paused) return { jobId: paused.id, reused: true };
+      // 刚失败（10 分钟内）的同内容任务：交还原任务走「重试」断点续跑，防连点重复开新任务重复烧额度
+      const recentError = await db.query.pipelineJobs.findFirst({
+        where: and(
+          eq(pipelineJobs.userId, ctx.user.id),
+          eq(pipelineJobs.kind, input.kind),
+          eq(pipelineJobs.refId, input.refId),
+          eq(pipelineJobs.status, "error"),
+          gt(pipelineJobs.updatedAt, new Date(Date.now() - 10 * 60_000)),
+        ),
+        orderBy: desc(pipelineJobs.id),
+      });
+      if (recentError) return { jobId: recentError.id, reused: true };
       const [{ id }] = await db
         .insert(pipelineJobs)
         .values({

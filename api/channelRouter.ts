@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { and, eq, isNull, or } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
 import { createRouter, privateQuery } from "./middleware";
 import type { TrpcContext } from "./context";
 import { getDb } from "./queries/connection";
@@ -24,16 +25,16 @@ function assertSafeBaseUrl(url: string) {
   try {
     u = new URL(url);
   } catch {
-    throw new Error("渠道地址不是合法 URL");
+    throw new TRPCError({ code: "BAD_REQUEST", message: "渠道地址不是合法 URL" });
   }
-  if (u.protocol !== "https:") throw new Error("渠道地址必须使用 https（防明文泄钥）");
+  if (u.protocol !== "https:") throw new TRPCError({ code: "BAD_REQUEST", message: "渠道地址必须使用 https（防明文泄钥）" });
   const h = u.hostname.toLowerCase();
   if (
     h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") ||
     /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === "::1" || h.startsWith("fe80:")
   ) {
-    throw new Error("渠道地址不允许指向内网或回环地址");
+    throw new TRPCError({ code: "BAD_REQUEST", message: "渠道地址不允许指向内网或回环地址" });
   }
 }
 
@@ -90,7 +91,7 @@ export const channelRouter = createRouter({
       const db = getDb();
       const userId = ctx.user.id ? (input.personal ? ctx.user.id : null) : null;
       if (input.personal && !userId) throw new Error("请先登录再添加个人节点");
-      if (!input.personal && !isAdmin(ctx)) throw new Error("全站节点仅管理员可管理");
+      if (!input.personal && !isAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "全站节点仅管理员可管理" });
       assertSafeBaseUrl(input.baseUrl);
       if (input.isDefault && !userId) {
         await db.update(channels).set({ isDefault: false }).where(eq(channels.kind, input.kind));
@@ -127,7 +128,7 @@ export const channelRouter = createRouter({
       const { id, apiKey, isDefault, ...rest } = input;
       const old = await db.query.channels.findFirst({ where: eq(channels.id, id) });
       if (!old) throw new Error("渠道不存在");
-      if (!canManageChannel(ctx, old)) throw new Error("无权修改该渠道");
+      if (!canManageChannel(ctx, old)) throw new TRPCError({ code: "FORBIDDEN", message: "无权修改该渠道" });
       if (rest.baseUrl) assertSafeBaseUrl(rest.baseUrl);
       if (isDefault && old.userId === null) {
         await db.update(channels).set({ isDefault: false }).where(eq(channels.kind, old.kind));
@@ -146,7 +147,7 @@ export const channelRouter = createRouter({
     const db = getDb();
     const ch = await db.query.channels.findFirst({ where: eq(channels.id, input.id) });
     if (!ch) throw new Error("渠道不存在");
-    if (!canManageChannel(ctx, ch)) throw new Error("无权删除该渠道");
+    if (!canManageChannel(ctx, ch)) throw new TRPCError({ code: "FORBIDDEN", message: "无权删除该渠道" });
     await db.delete(bindings).where(eq(bindings.channelId, input.id));
     await db.delete(channels).where(eq(channels.id, input.id));
     return { ok: true };
@@ -159,7 +160,7 @@ export const channelRouter = createRouter({
       const db = getDb();
       const ch = await db.query.channels.findFirst({ where: eq(channels.id, input.id) });
       if (!ch) throw new Error("渠道不存在");
-      if (!canManageChannel(ctx, ch)) throw new Error("无权操作该渠道");
+      if (!canManageChannel(ctx, ch)) throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该渠道" });
       const all = await listModels(ch);
       const filtered = filterModelsByKind(all, ch.kind);
       const models = filtered.length > 0 ? filtered : all;
@@ -174,7 +175,7 @@ export const channelRouter = createRouter({
       const db = getDb();
       const ch = await db.query.channels.findFirst({ where: eq(channels.id, input.id) });
       if (!ch) throw new Error("渠道不存在");
-      if (!canManageChannel(ctx, ch)) throw new Error("无权操作该渠道");
+      if (!canManageChannel(ctx, ch)) throw new TRPCError({ code: "FORBIDDEN", message: "无权操作该渠道" });
       const models = Array.from(new Set([...ch.models, input.model.trim()])).sort();
       await db.update(channels).set({ models }).where(eq(channels.id, ch.id));
       return { models };
@@ -187,7 +188,7 @@ export const channelRouter = createRouter({
       const db = getDb();
       const ch = await db.query.channels.findFirst({ where: eq(channels.id, input.id) });
       if (!ch) throw new Error("渠道不存在");
-      if (!canManageChannel(ctx, ch)) throw new Error("无权测试该渠道");
+      if (!canManageChannel(ctx, ch)) throw new TRPCError({ code: "FORBIDDEN", message: "无权测试该渠道" });
       return testChannel(ch, input.model);
     }),
 
@@ -262,11 +263,11 @@ export const channelRouter = createRouter({
       const db = getDb();
       const userId = input.personal ? (ctx.user?.id ?? null) : null;
       if (input.personal && !userId) throw new Error("请先登录再设置个人绑定");
-      if (!input.personal && !isAdmin(ctx)) throw new Error("全站绑定仅管理员可管理");
+      if (!input.personal && !isAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "全站绑定仅管理员可管理" });
       const target = await db.query.channels.findFirst({ where: eq(channels.id, input.channelId) });
       if (!target) throw new Error("渠道不存在");
       if (userId && target.userId !== null && target.userId !== userId) {
-        throw new Error("不能绑定他人的个人节点");
+        throw new TRPCError({ code: "FORBIDDEN", message: "不能绑定他人的个人节点" });
       }
       const scope = userId
         ? and(eq(bindings.role, input.role), eq(bindings.userId, userId))
@@ -300,7 +301,7 @@ export const channelRouter = createRouter({
       const db = getDb();
       const userId = input.personal ? (ctx.user?.id ?? null) : null;
       if (input.personal && !userId) throw new Error("请先登录");
-      if (!input.personal && !isAdmin(ctx)) throw new Error("全站绑定仅管理员可管理");
+      if (!input.personal && !isAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "全站绑定仅管理员可管理" });
       const scope = userId
         ? and(eq(bindings.role, input.role), eq(bindings.userId, userId))
         : and(eq(bindings.role, input.role), isNull(bindings.userId));
@@ -333,7 +334,7 @@ export const channelRouter = createRouter({
       const db = getDb();
       const userId = input.personal ? (ctx.user?.id ?? null) : null;
       if (input.personal && !userId) throw new Error("请先登录再设置个人绑定");
-      if (!input.personal && !isAdmin(ctx)) throw new Error("全站绑定仅管理员可管理");
+      if (!input.personal && !isAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "全站绑定仅管理员可管理" });
       for (const item of input.items) {
         const scope = userId
           ? and(eq(bindings.role, item.role), eq(bindings.userId, userId))
@@ -345,7 +346,7 @@ export const channelRouter = createRouter({
         const target = await db.query.channels.findFirst({ where: eq(channels.id, item.binding.channelId) });
         if (!target) throw new Error(`渠道不存在（角色 ${item.role}）`);
         if (userId && target.userId !== null && target.userId !== userId) {
-          throw new Error("不能绑定他人的个人节点");
+          throw new TRPCError({ code: "FORBIDDEN", message: "不能绑定他人的个人节点" });
         }
         const existing = await db.query.bindings.findFirst({ where: scope });
         if (existing) {
