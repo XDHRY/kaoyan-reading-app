@@ -41,3 +41,5 @@ build/
 coverage/
 .nyc_output/
 repo.bundle
+# 运行时联想图文件（DB 仅存引用；生成图片不进入代码包）
+data/assoc-images/

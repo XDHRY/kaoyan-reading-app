@@ -1,7 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "../queries/connection";
 import { passages, questions, generatedSets } from "@db/schema";
-import { callChat, resolveBinding } from "../channelRouter";
+import { callChat, resolveBinding, type ResolvedBinding } from "../channelRouter";
 import { getActivePrompt } from "../contentRouter";
 import type { ChatMessage } from "../llm/client";
 
@@ -291,9 +291,10 @@ export async function chatJson<T>(
   role: string,
   system: string,
   user: string,
-  opts: { maxTokens?: number; userId?: number } = {},
+  opts: { maxTokens?: number; userId?: number; resolved?: ResolvedBinding } = {},
 ): Promise<{ data: T; model: string }> {
-  const resolved = await resolveBinding(role, "chat", opts.userId);
+  // 调用方已完成诊断性路由解析时复用同一结果，避免报错展示的渠道与实际请求渠道不一致。
+  const resolved = opts.resolved ?? await resolveBinding(role, "chat", opts.userId);
   if (!resolved) throw new Error(`角色 ${role} 没有可用的渠道绑定，请到设置中心配置`);
   const maxTokens = opts.maxTokens ?? 8192;
   const baseMessages: ChatMessage[] = [

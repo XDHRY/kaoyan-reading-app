@@ -9,20 +9,48 @@ interface Props {
 }
 
 type AssocType = "scene" | "vocab";
+type AssocStage = "cache_read" | "load_content" | "assoc_meta" | "image_generate" | "cache_write" | "request";
 interface AssocLink { from: string; to: string; relation: string; zh?: string }
+interface AssocState {
+  loading: boolean;
+  image?: string | null;
+  stage?: AssocStage | null;
+  reason?: string | null;
+  channelName?: string | null;
+  model?: string | null;
+  captionZh?: string;
+  links?: AssocLink[];
+}
+const ASSOC_STAGE_ZH: Record<AssocStage, string> = {
+  cache_read: "缓存读取失败",
+  load_content: "篇章内容读取失败",
+  assoc_meta: "视觉素材提炼失败（文本渠道/模型）",
+  image_generate: "图片生成失败（绘图渠道/模型）",
+  cache_write: "图片缓存写入失败",
+  request: "联想图请求失败",
+};
 
 /** SOP 联想图（可选附加）：点才生，不点不生；结果按篇章缓存，二次打开秒回 */
 function AssocImage({ kind, refId, type, title, purpose }: { kind: "exam" | "generated"; refId: number; type: AssocType; title: string; purpose: string }) {
-  const [st, setSt] = useState<{ loading: boolean; image?: string | null; reason?: string; captionZh?: string; links?: AssocLink[] }>({ loading: false });
+  const [st, setSt] = useState<AssocState>({ loading: false });
   const assocImage = trpc.method.assocImage.useMutation();
 
   const draw = async () => {
     setSt({ loading: true });
     try {
       const r = await assocImage.mutateAsync({ kind, refId, type });
-      setSt({ loading: false, image: r.image, reason: r.reason, captionZh: r.captionZh, links: (r.links ?? []) as AssocLink[] });
+      setSt({
+        loading: false,
+        image: r.image,
+        stage: r.stage,
+        reason: r.reason,
+        channelName: r.channelName,
+        model: r.model,
+        captionZh: r.captionZh,
+        links: (r.links ?? []) as AssocLink[],
+      });
     } catch (e) {
-      setSt({ loading: false, image: null, reason: e instanceof Error ? e.message : "生成失败" });
+      setSt({ loading: false, image: null, stage: "request", reason: e instanceof Error ? e.message : "生成失败" });
     }
   };
 
@@ -34,13 +62,13 @@ function AssocImage({ kind, refId, type, title, purpose }: { kind: "exam" | "gen
           <p className="text-[12.5px] text-[var(--ink-3)] mt-0.5 leading-relaxed">{purpose}</p>
         </div>
         {!st.image && !st.loading && (
-          <button onClick={draw} className="shrink-0 px-4 py-2 border border-[var(--ink)] rounded-[2px] text-[13.5px] hover:bg-[var(--paper-deep)]">
-            生成{type === "scene" ? "景象" : "连锁"}图
+          <button type="button" onClick={draw} className="shrink-0 px-4 py-2 border border-[var(--ink)] rounded-[2px] text-[13.5px] hover:bg-[var(--paper-deep)] cursor-pointer">
+            {st.reason ? "重试生成" : `生成${type === "scene" ? "景象" : "连锁"}图`}
           </button>
         )}
       </div>
       {st.loading && (
-        <p className="text-[13px] text-[var(--ink-3)] mt-3">
+        <p className="text-[13px] text-[var(--ink-3)] mt-3" aria-live="polite">
           教学设计师提炼元素与关系 → 画师成图中……（首次约 30–60 秒，之后按篇章缓存秒回；不影响其他学习操作）
         </p>
       )}
@@ -63,11 +91,22 @@ function AssocImage({ kind, refId, type, title, purpose }: { kind: "exam" | "gen
           )}
         </div>
       )}
+      {st.reason && st.image && !st.loading && (
+        <div className="mt-3 border border-[#b98a2f] rounded-[2px] p-3 text-[12.5px] leading-relaxed" role="status">
+          <b>{st.stage ? ASSOC_STAGE_ZH[st.stage] : "缓存警告"}</b>：图片已生成并可正常查看，但本次缓存未完整写入。
+          <p className="mt-1 break-words">{st.reason}</p>
+          {(st.channelName || st.model) && <p className="mt-1">实际绘图路由：{st.channelName ?? "未知渠道"} / {st.model ?? "未知模型"}</p>}
+          <button type="button" onClick={draw} className="mt-2 px-3 py-1.5 border border-[var(--line)] rounded-[2px] cursor-pointer">重试并写入缓存</button>
+        </div>
+      )}
       {st.reason && !st.image && !st.loading && (
-        <p className="text-[12.5px] text-[var(--ink-3)] mt-2">
-          暂时没画成：{st.reason}
-          <button onClick={draw} className="ml-2 px-2 py-0.5 border border-[var(--line)] rounded-[2px] text-[12px]">重试</button>
-        </p>
+        <div className="mt-3 border border-[var(--vermilion)] rounded-[2px] p-3 text-[12.5px] leading-relaxed" role="alert">
+          <p className="font-bold text-[var(--vermilion)]">{st.stage ? ASSOC_STAGE_ZH[st.stage] : "生成失败"}</p>
+          {(st.channelName || st.model) && (
+            <p className="mt-1 text-[var(--ink-2)]">实际路由：{st.channelName ?? "未知渠道"} / {st.model ?? "未知模型"}</p>
+          )}
+          <p className="mt-1 break-words text-[var(--ink-2)]">{st.reason}</p>
+        </div>
       )}
     </div>
   );

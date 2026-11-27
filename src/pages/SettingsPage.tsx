@@ -51,7 +51,12 @@ function BindingsPanel() {
   };
 
   const SOURCE_ZH: Record<string, string> = {
-    personal: "个人覆盖", global: "全站绑定", default: "默认回落", any: "任意可用",
+    personal: "个人精确",
+    personal_default: "个人默认",
+    global: "全站绑定",
+    default: "全站默认",
+    personal_any: "个人可用",
+    any: "全站可用",
   };
 
   const save = () => {
@@ -164,7 +169,7 @@ function BindingsPanel() {
                   <span>实际路由 →</span>
                   <span className="font-bold text-[var(--ink-2)]">{route.channelName} / {route.model}</span>
                   <span className={`meta-label border px-1 py-0.5 ${
-                    route.source === "personal"
+                    route.source === "personal" || route.source === "personal_default" || route.source === "personal_any"
                       ? "border-[var(--bamboo)] text-[var(--bamboo)]"
                       : route.source === "global"
                         ? "border-[var(--line)] text-[var(--ink-3)]"
@@ -204,20 +209,35 @@ function BindingsPanel() {
 }
 
 interface CheckReport {
-  channels: { id: number; name: string; kind: string; scope: string; ok: boolean; detail: string }[];
-  roles: { role: string; ok: boolean; source: string; detail: string }[];
+  channels: { id: number; name: string; kind: string; scope: string; ok: boolean; partial?: boolean; detail: string }[];
+  roles: { role: string; ok: boolean; partial?: boolean; source: string; detail: string }[];
+}
+interface ImageTrialReport {
+  ok: boolean;
+  channelId: number | null;
+  channelName: string | null;
+  model: string | null;
+  elapsedMs: number;
+  detail: string;
 }
 
-const ROLE_ZH: Record<string, string> = {
-  default_chat: "默认对话", default_image: "默认绘图",
-  agent_structure: "结构分析师", agent_question: "审题官", agent_locator: "定位官",
-  agent_solver: "解题官", agent_reviewer: "校验官", agent_crosscheck: "交叉验证官",
-  agent_generator: "命题官", sentence_parser: "拆句教练", vocab_lookup: "查词词典",
-};
+// 与后端共用角色注册表：新增角色不会再漏掉中文名或自检项。
+const ROLE_ZH: Record<string, string> = Object.fromEntries(BINDING_ROLES.map((r) => [r.id, r.name]));
 
 function SelfCheckPanel() {
   const [report, setReport] = useState<CheckReport | null>(null);
+  const [imageTrial, setImageTrial] = useState<ImageTrialReport | null>(null);
   const selfCheck = trpc.channel.selfCheck.useMutation({ onSuccess: (r) => setReport(r as CheckReport) });
+  const testImage = trpc.channel.testImage.useMutation({
+    onSuccess: (r) => setImageTrial(r),
+    onError: (e) => setImageTrial({ ok: false, channelId: null, channelName: null, model: null, elapsedMs: 0, detail: e.message }),
+  });
+
+  const runImageTrial = () => {
+    if (!window.confirm("实际出图试跑会调用当前 default_image 绑定并消耗一次绘图额度。确认继续吗？")) return;
+    setImageTrial(null);
+    testImage.mutate({ confirm: true });
+  };
 
   return (
     <PaperCard className="p-5">
@@ -226,12 +246,14 @@ function SelfCheckPanel() {
           <div className="font-bold text-[17px]">一键自检</div>
           <p className="text-[13px] text-[var(--ink-3)] mt-1">
             测试全部可见渠道连通性，并按「你的个人绑定」解析每个角色试跑——你在上面改了什么，这里就自检什么。
+            绘图渠道在此处只验证鉴权与模型列表，不等于已经实际出图。
           </p>
         </div>
         <button
+          type="button"
           onClick={() => { setReport(null); selfCheck.mutate(); }}
           disabled={selfCheck.isPending}
-          className="px-5 py-2.5 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[15px] disabled:opacity-50"
+          className="px-5 py-2.5 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[15px] disabled:opacity-50 cursor-pointer"
         >
           {selfCheck.isPending ? "体检中（约 1 分钟）…" : "开始自检"}
         </button>
@@ -239,14 +261,14 @@ function SelfCheckPanel() {
       {report && (
         <div className="mt-5 grid md:grid-cols-2 gap-5">
           <div>
-            <div className="meta-label mb-2">渠道连通性</div>
+            <div className="meta-label mb-2">渠道连通性（绘图仅鉴权）</div>
             <div className="space-y-1.5">
               {report.channels.map((c) => (
                 <div key={c.id} className="flex items-center gap-2 text-[13.5px]">
-                  <StatusDot ok={c.ok} warn={!c.ok} />
+                  <StatusDot ok={c.ok && !c.partial} warn={!c.ok || c.partial} />
                   <span className="font-bold shrink-0">{c.name}</span>
                   <span className={`meta-label shrink-0 border px-1 py-0.5 ${c.scope === "个人" ? "border-[var(--bamboo)] text-[var(--bamboo)]" : "border-[var(--line)] text-[var(--ink-3)]"}`}>{c.scope}</span>
-                  <span className={`truncate ${c.ok ? "text-[var(--ink-3)]" : "text-[var(--vermilion)]"}`}>{c.detail}</span>
+                  <span className={`truncate ${!c.ok ? "text-[var(--vermilion)]" : "text-[var(--ink-3)]"}`} title={c.detail}>{c.detail}</span>
                 </div>
               ))}
             </div>
@@ -256,18 +278,47 @@ function SelfCheckPanel() {
             <div className="space-y-1.5">
               {report.roles.map((r) => (
                 <div key={r.role} className="flex items-center gap-2 text-[13.5px]">
-                  <StatusDot ok={r.ok} warn={!r.ok} />
+                  <StatusDot ok={r.ok && !r.partial} warn={!r.ok || r.partial} />
                   <span className="font-bold shrink-0">{ROLE_ZH[r.role] ?? r.role}</span>
                   {r.source && (
-                    <span className={`meta-label shrink-0 border px-1 py-0.5 ${r.source === "个人绑定" ? "border-[var(--bamboo)] text-[var(--bamboo)]" : "border-[var(--line)] text-[var(--ink-3)]"}`}>{r.source}</span>
+                    <span className={`meta-label shrink-0 border px-1 py-0.5 ${r.source.startsWith("个人") ? "border-[var(--bamboo)] text-[var(--bamboo)]" : "border-[var(--line)] text-[var(--ink-3)]"}`}>{r.source}</span>
                   )}
-                  <span className={`truncate ${r.ok ? "text-[var(--ink-3)]" : "text-[var(--vermilion)]"}`}>{r.detail}</span>
+                  <span className={`truncate ${!r.ok ? "text-[var(--vermilion)]" : "text-[var(--ink-3)]"}`} title={r.detail}>{r.detail}</span>
                 </div>
               ))}
             </div>
           </div>
         </div>
       )}
+
+      <div className="mt-5 pt-4 border-t border-dashed border-[var(--line)]">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <div className="text-[14.5px] font-bold">实际出图试跑</div>
+            <p className="text-[12.5px] text-[var(--ink-3)] mt-1">
+              单独验证当前 default_image 真实路由：HTTP 响应、图片字段、格式与实际解码；会消耗一次绘图额度。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={runImageTrial}
+            disabled={testImage.isPending}
+            className="px-4 py-2 border border-[var(--vermilion)] text-[var(--vermilion)] rounded-[2px] text-[13.5px] font-bold disabled:opacity-50 cursor-pointer"
+          >
+            {testImage.isPending ? "实际出图中…" : "实际出图试跑（消耗绘图额度）"}
+          </button>
+        </div>
+        {imageTrial && (
+          <div className={`mt-3 border rounded-[2px] p-3 text-[13px] leading-relaxed ${imageTrial.ok ? "border-[var(--bamboo)]" : "border-[var(--vermilion)]"}`} role="status">
+            <div className="flex items-center gap-2 font-bold">
+              <StatusDot ok={imageTrial.ok} warn={!imageTrial.ok} />
+              {imageTrial.ok ? "实际出图通过" : "实际出图失败"}
+            </div>
+            <p className="mt-1">实际路由：{imageTrial.channelName ?? "未解析到渠道"} / {imageTrial.model ?? "未知模型"} · 耗时 {(imageTrial.elapsedMs / 1000).toFixed(1)} 秒</p>
+            <p className="mt-1 break-words">{imageTrial.detail}</p>
+          </div>
+        )}
+      </div>
     </PaperCard>
   );
 }
