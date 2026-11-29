@@ -48,11 +48,12 @@ function TabBtn({ active, onClick, children, badge }: { active: boolean; onClick
 // ———— 壹 · 备考建议 ————
 function AdviceTab() {
   const utils = trpc.useUtils();
-  const { data: rec, isLoading } = trpc.insight.getRecommendation.useQuery();
+  const { user } = useUser();
+  const { data: rec, isLoading } = trpc.insight.getRecommendation.useQuery(undefined, { enabled: !!user });
   const recommend = trpc.insight.recommend.useMutation({
     onSuccess: () => void utils.insight.getRecommendation.invalidate(),
   });
-  const { data: practice } = trpc.insight.practiceProblems.useQuery({ limit: 8 });
+  const { data: practice } = trpc.insight.practiceProblems.useQuery({ limit: 8 }, { enabled: !!user });
 
   return (
     <div className="space-y-6">

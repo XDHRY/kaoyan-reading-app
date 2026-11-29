@@ -1,36 +1,32 @@
+import { useState } from "react";
 import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useUser } from "@/hooks/useUser";
 import { OnboardingTour } from "@/components/OnboardingTour";
 import { Seal } from "@/components/ink/Seal";
-import { BrushTitle, PaperCard, InkDivider } from "@/components/ink/decor";
-import { InkLandscape } from "@/components/ink/InkLandscape";
-import { BrushIn, Reveal, CountUp } from "@/components/ink/motion";
+import { Reveal, CountUp } from "@/components/ink/motion";
+import { CinematicLandscape } from "@/components/cinematic/CinematicLandscape";
+import { ScrollPrelude } from "@/components/cinematic/ScrollPrelude";
 import { SOP_STEPS } from "@contracts/types";
 
-const CN_NUM = ["壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌"];
+const CN_NUM = ["壹", "贰", "叁", "肆", "伍", "陆"];
+const GATES = [
+  { to: "/library", title: "真题藏卷", en: "THE ARCHIVE", desc: "循年而入，逐篇精读", glyph: "藏" },
+  { to: "/wrong", title: "错题重修", en: "REVISION", desc: "旧错不复，疑义再析", glyph: "省" },
+  { to: "/vocab", title: "拾词成章", en: "VOCABULARY", desc: "一词一卡，温故知新", glyph: "词" },
+  { to: "/insight", title: "顿悟小室", en: "INSIGHTS", desc: "记下豁然贯通的一刻", glyph: "悟" },
+  { to: "/essay", title: "作文工坊", en: "COMPOSITION", desc: "从句到篇，亲手立言", glyph: "文" },
+  { to: "/generate", title: "AI 拟题", en: "GENERATION", desc: "以新篇检验旧方法", glyph: "拟" },
+];
 
-function StatCell({
-  label,
-  value,
-  unit,
-  vermilion = false,
-}: {
-  label: string;
-  value: number | undefined;
-  unit?: string;
-  vermilion?: boolean;
-}) {
+function LedgerStat({ label, value, suffix, accent = false }: { label: string; value?: number; suffix?: string; accent?: boolean }) {
   return (
-    <div className="relative px-4 md:px-6 py-7 text-center hairline-r last:border-r-0">
-      <div className="meta-label mb-3">{label}</div>
-      <div
-        className="text-[40px] md:text-[48px] leading-none font-black tabular-nums"
-        style={{ color: vermilion ? "var(--vermilion)" : "var(--ink)" }}
-      >
+    <div className="ledger-stat">
+      <span>{label}</span>
+      <strong className={accent ? "is-cinnabar" : ""}>
         {value === undefined ? "—" : <CountUp value={value} />}
-        {unit && <span className="text-[14px] text-[var(--ink-3)] ml-1.5 font-normal">{unit}</span>}
-      </div>
+        {suffix && <small>{suffix}</small>}
+      </strong>
     </div>
   );
 }
@@ -40,192 +36,178 @@ export default function Home() {
   const { data: stats } = trpc.agent.stats.useQuery(undefined, { enabled: !!user });
   const { data: passages } = trpc.passage.list.useQuery();
   const { data: siteInfo } = trpc.auth.siteInfo.useQuery(undefined, { staleTime: 60_000 });
+  const [activeStep, setActiveStep] = useState(0);
+  const [sceneReady, setSceneReady] = useState(false);
 
   const nextPassage = (passages ?? [])[0];
   const lastPassage = passages?.find((p) => p.id === stats?.lastPassageId);
   const startPassage = lastPassage ?? nextPassage;
-
   const announcement = siteInfo?.announcement ?? "";
   const annTitle = announcement.match(/^【[^】]*】/)?.[0] ?? "";
   const annBody = announcement.slice(annTitle.length).replace(/\s+/g, " ").trim();
-  const annDigest = annBody.length > 72 ? `${annBody.slice(0, 72)}……` : annBody;
+  const annDigest = annBody.length > 86 ? `${annBody.slice(0, 86)}……` : annBody;
 
   return (
-    <div>
+    <div className="home-cinema">
       <OnboardingTour />
+      <ScrollPrelude />
 
-      {/* 首屏 · 活山水长卷：近崖孤松、三段远山、流雾飞鸟，全是代码笔墨 */}
-      <section className="hero-stage -mx-4 md:-mx-8 -mt-8 mb-12 overflow-hidden">
-        <InkLandscape className="hero-landscape" />
-        <div className="hero-fade-bottom" />
-        <div className="relative z-10 min-h-[calc(86svh-4rem)] px-6 md:px-14 lg:px-20 pt-14 md:pt-20 pb-10 flex flex-col">
-          <div className="flex-1 grid md:grid-cols-[1fr_auto] gap-10 items-center">
-            <div className="max-w-[780px]">
-              <BrushIn>
-                <div className="flex items-center gap-4 mb-7">
-                  <span className="inline-block h-px w-12 bg-[var(--vermilion)]" />
-                  <span className="meta-label">KAOYAN ENGLISH I · 2010—2026</span>
-                </div>
-              </BrushIn>
-              <BrushIn delay={0.12}>
-                <h1 className="hero-title text-[68px] sm:text-[82px] md:text-[126px] lg:text-[146px]">
-                  纸上<span className="text-[var(--vermilion-deep)]">功夫</span>
-                </h1>
-              </BrushIn>
-              <BrushIn delay={0.26}>
-                <p className="mt-6 text-[21px] md:text-[27px] font-bold tracking-[0.16em] text-[var(--ink-2)]">
-                  六步审题答题法，AI 全程陪跑
-                </p>
-                <p className="mt-3 max-w-[520px] text-[14.5px] md:text-[15.5px] leading-loose text-[var(--ink-3)]">
-                  把每一篇真题读成一幅有章法的长卷。定位有出处，拆解有笔路，错题有回响。
-                </p>
-              </BrushIn>
-              <BrushIn delay={0.4} className="mt-9 flex flex-wrap items-center gap-4">
-                {startPassage && (
-                  <Link to={`/practice/${startPassage.id}`} className="ink-btn ink-btn-primary">
-                    {lastPassage ? "展卷 · 接着练" : "开卷 · 从真题开始"}
-                    <span aria-hidden>→</span>
-                  </Link>
-                )}
-                <Link to="/guide" className="ink-btn ink-btn-ghost">
-                  先读方法指南
-                </Link>
-              </BrushIn>
-            </div>
-
-            <BrushIn delay={0.52} className="hidden md:flex items-center gap-9 pr-2 lg:pr-8">
-              <div className="hero-side-note select-none" aria-hidden>
-                读书破万卷 · 下笔如有神
-              </div>
-              <div className="ink-orbit relative w-[176px] h-[176px] flex items-center justify-center">
-                <span className="absolute inset-3 rounded-full border border-dashed border-[var(--line)]" aria-hidden />
-                <Seal size={112} seed="home-hero" text="考研阅读·纸上功夫" center="阅" animate />
-              </div>
-            </BrushIn>
+      <section className="cinema-scroll" aria-labelledby="home-title">
+        <div className={`cinema-sticky ${sceneReady ? "is-ready" : ""}`}>
+          <CinematicLandscape onReady={() => setSceneReady(true)} />
+          <div className="cinema-shade" aria-hidden="true" />
+          <div className="gold-motes" aria-hidden="true">
+            {Array.from({ length: 14 }, (_, i) => <i key={i} style={{ "--i": i } as React.CSSProperties} />)}
           </div>
 
-          <BrushIn delay={0.72} className="mt-12 flex items-end justify-between">
-            <div className="meta-label hidden sm:block">A LIVING INK SCROLL · 以墨为骨，以纸为息</div>
-            <a href="#study-scroll" className="scroll-cue flex flex-col items-center gap-1 text-[var(--ink-3)] text-[12px] tracking-[0.25em]">
-              展卷
-              <span aria-hidden className="text-[17px]">↓</span>
-            </a>
-          </BrushIn>
+          <div className="cinema-content">
+            <div className="cinema-eyebrow hero-reveal">
+              <span>考研英语一 · 传统阅读</span>
+              <i />
+              <span>二〇一〇 — 二〇二六</span>
+            </div>
+
+            <h1 id="home-title" className="cinema-title" aria-label="纸上功夫">
+              <span className="title-line">
+                {"纸上".split("").map((char, i) => <b key={char} style={{ "--i": i } as React.CSSProperties}>{char}</b>)}
+              </span>
+              <span className="title-line title-gold">
+                {"功夫".split("").map((char, i) => <b key={char} style={{ "--i": i + 2 } as React.CSSProperties}>{char}</b>)}
+              </span>
+            </h1>
+
+            <div className="cinema-intro hero-reveal delay-2">
+              <p className="cinema-declaration">把阅读，练成一门功夫。</p>
+              <p>审题有章法，定位有出处，拆解有笔路。<br />在六十八篇真题里，完成一场由浅入深的修行。</p>
+              <div className="cinema-actions">
+                {startPassage ? (
+                  <Link to={`/practice/${startPassage.id}`} className="cinema-cta">
+                    <span>{lastPassage ? "续读旧卷" : "开卷入境"}</span>
+                    <i aria-hidden="true">↗</i>
+                  </Link>
+                ) : <Link to="/library" className="cinema-cta"><span>进入真题藏卷</span><i>↗</i></Link>}
+                <Link to="/guide" className="cinema-text-link">先观六步法 <span>→</span></Link>
+              </div>
+            </div>
+
+            <div className="cinema-colophon" aria-hidden="true">
+              <span>读</span><span>书</span><span>破</span><span>万</span><span>卷</span>
+              <i />
+              <small>其义自见</small>
+            </div>
+            <div className="cinema-seal hero-reveal delay-3">
+              <Seal size={94} seed="cinema-hero" text="纸上功夫·考研阅读" center="阅" animate />
+            </div>
+
+            <div className="cinema-foot hero-reveal delay-3">
+              <div><small>本卷所藏</small><strong>{passages?.length ?? "—"}<em>篇真题</em></strong></div>
+              <div><small>修行之法</small><strong>六<em>步章法</em></strong></div>
+              <a href="#prologue" className="unroll-cue"><span>向下展卷</span><i aria-hidden="true" /></a>
+            </div>
+          </div>
+          <div className="scroll-meter" aria-hidden="true"><span>卷首</span><i /><small>SCROLL TO UNROLL</small></div>
         </div>
       </section>
 
-      <div id="study-scroll" className="scroll-mt-24">
-        {announcement && (
-          <Reveal>
-            <Link to="/tickets?tab=notices" className="block mb-9 group" aria-label="查看公告全文">
-              <PaperCard frame className="paper-lift px-5 py-3.5 flex items-center gap-3 group-hover:border-[var(--vermilion)]">
-                <span className="shrink-0 text-[12px] px-2 py-0.5 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] font-bold">公告</span>
-                <p className="text-[14.5px] leading-relaxed truncate min-w-0 flex-1">
-                  {annTitle && <span className="font-bold">{annTitle} </span>}
-                  {annDigest}
-                </p>
-                <span className="shrink-0 text-[12px] text-[var(--ink-3)] transition-colors group-hover:text-[var(--vermilion)]">公告榜 →</span>
-              </PaperCard>
+      <section id="prologue" className="prologue-section">
+        <div className="wide-container">
+          {announcement && (
+            <Link to="/tickets?tab=notices" className="prologue-notice">
+              <span>卷首告示</span><p><b>{annTitle}</b> {annDigest}</p><i>阅全文 ↗</i>
             </Link>
-          </Reveal>
-        )}
-
-        {/* 学习进度 · 一方装裱数据卷 */}
-        <Reveal>
-          <PaperCard frame className="mb-14 bg-[var(--paper)]/80">
-            <div className="grid grid-cols-2 md:grid-cols-4">
-              <StatCell label="已练篇章" value={stats?.donePassages} unit={stats ? `/ ${stats.totalPassages}` : ""} />
-              <StatCell label="答题正确率" value={stats?.accuracy} unit="%" vermilion />
-              <StatCell label="待攻克错题" value={stats?.wrongOpen} unit="道" />
-              <StatCell label="连续学习" value={stats?.streak} unit="天" />
-            </div>
-          </PaperCard>
-        </Reveal>
-
-        {/* 六步长卷 */}
-        <Reveal>
-          <div className="flex items-end justify-between gap-4 mb-6">
-            <div>
-              <div className="meta-label mb-2">METHOD · 审题答题的笔路</div>
-              <BrushTitle as="h2" className="text-[28px] md:text-[34px]" vermilion>做题六步图谱</BrushTitle>
-            </div>
-            <Link to="/sop" className="text-[14px] text-[var(--vermilion)] hover:underline shrink-0 pb-1">展开全图 →</Link>
-          </div>
-        </Reveal>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-14">
-          {SOP_STEPS.map((s, i) => (
-            <Reveal key={s.id} delay={Math.min(i * 0.06, 0.3)}>
-              <Link to={`/sop#${s.id}`} className="sop-tile paper-lift block h-full border border-[var(--line)] bg-[var(--paper)] rounded-[2px] p-6">
-                <span className="sop-num" aria-hidden>{CN_NUM[i]}</span>
-                <div className="relative">
-                  <div className="meta-label mb-5">{String(i + 1).padStart(2, "0")} · {s.nameEn}</div>
-                  <div className="text-[23px] font-black tracking-wide">{s.name}</div>
-                  <div className="sop-inkline h-[2px] bg-[var(--ink-2)] mt-5" />
-                </div>
-              </Link>
+          )}
+          <div className="prologue-grid">
+            <Reveal className="prologue-copy">
+              <div className="chapter-kicker">卷一 · 见山</div>
+              <h2>不是多做一个题，<br />是读懂<span>为什么。</span></h2>
+              <p>每一道题都留下行踪：从题干的关键词，回到原文的句与段；从一次误选，回到思路转折的地方。纸上有文章，笔下有证据。</p>
+              <Link to="/sop" className="brush-underlink">先看完整方法图谱 <span>→</span></Link>
             </Reveal>
-          ))}
-        </div>
-
-        <div className="grid lg:grid-cols-5 gap-7">
-          <Reveal className="lg:col-span-2">
-            <PaperCard frame className="p-7 h-full flex flex-col justify-between min-h-[300px]">
-              <div>
-                <div className="meta-label mb-5">CONTINUE · 继续学习</div>
-                {lastPassage ? (
-                  <>
-                    <p className="text-[14px] text-[var(--ink-3)] mb-2">上次读到</p>
-                    <p className="hero-title text-[46px] md:text-[54px]">{lastPassage.year}<span className="text-[24px] ml-1">年</span></p>
-                    <p className="text-[22px] font-bold mt-1">Text {lastPassage.textNo}</p>
-                  </>
-                ) : (
-                  <>
-                    <p className="hero-title text-[42px] leading-snug mb-4">开卷有益</p>
-                    <p className="text-[14.5px] text-[var(--ink-2)] leading-loose">
-                      还没有做题记录。从最新一年真题开始，跟着 SOP 六步走一遍。
-                    </p>
-                  </>
-                )}
+            <Reveal delay={0.12} className="study-ledger">
+              <div className="ledger-heading"><span>你的修行簿</span><small>{user ? `${user.name} · 今日可读` : "签到后，笔墨才有来处"}</small></div>
+              <div className="ledger-grid">
+                <LedgerStat label="已读篇章" value={stats?.donePassages} suffix={stats ? ` / ${stats.totalPassages}` : " 篇"} />
+                <LedgerStat label="答题正确率" value={stats?.accuracy} suffix="%" accent />
+                <LedgerStat label="待重修错题" value={stats?.wrongOpen} suffix=" 道" />
+                <LedgerStat label="连续学习" value={stats?.streak} suffix=" 天" />
               </div>
-              {startPassage && (
-                <Link to={`/practice/${startPassage.id}`} className="ink-btn ink-btn-primary mt-8 self-start">
-                  {lastPassage ? "接着练" : `从 ${startPassage.year} 年 Text ${startPassage.textNo} 开始`}<span aria-hidden>→</span>
+              <div className="ledger-foot"><span>STUDY LEDGER</span><i /><span>数据随笔迹生长</span></div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      <section className="method-cinema" aria-labelledby="method-title">
+        <div className="method-mountain" aria-hidden="true" />
+        <div className="wide-container method-layout">
+          <div className="method-intro">
+            <div className="chapter-kicker light">卷二 · 入法</div>
+            <h2 id="method-title">六步，<br />步步有<span>回响。</span></h2>
+            <p>把缥缈的语感，落成可以反复践行的笔路。</p>
+            <div className="method-active-char" aria-hidden="true">{CN_NUM[activeStep]}</div>
+            <div className="method-active-caption"><span>0{activeStep + 1}</span>{SOP_STEPS[activeStep]?.nameEn}</div>
+          </div>
+          <div className="method-steps">
+            {SOP_STEPS.map((step, i) => (
+              <Reveal key={step.id} delay={Math.min(i * 0.06, 0.3)}>
+                <Link
+                  to={`/sop#${step.id}`}
+                  className={`method-step ${activeStep === i ? "is-active" : ""}`}
+                  onMouseEnter={() => setActiveStep(i)}
+                  onFocus={() => setActiveStep(i)}
+                >
+                  <span className="step-index">0{i + 1}</span>
+                  <span className="step-name"><small>{step.nameEn}</small><strong>{step.name}</strong></span>
+                  <span className="step-brush" aria-hidden="true" />
+                  <span className="step-arrow" aria-hidden="true">↗</span>
                 </Link>
-              )}
-            </PaperCard>
-          </Reveal>
-
-          <Reveal delay={0.1} className="lg:col-span-3">
-            <PaperCard className="p-7 h-full">
-              <div className="meta-label mb-5">SHORTCUTS · 快捷入口</div>
-              <div className="grid sm:grid-cols-2 gap-x-7">
-                {[
-                  { to: "/library", t: "真题库", d: "68 篇全文", glyph: "卷" },
-                  { to: "/wrong", t: "错题本", d: "重练攻克", glyph: "改" },
-                  { to: "/vocab", t: "生词本", d: "卡片复习", glyph: "词" },
-                  { to: "/stats", t: "学习统计", d: "趋势与雷达", glyph: "绩" },
-                  { to: "/generate", t: "AI 出题", d: "即出即练", glyph: "拟" },
-                  { to: "/guide", t: "方法指南", d: "零基础说明", glyph: "法" },
-                ].map((x) => (
-                  <Link key={x.to} to={x.to} className="group flex items-center gap-4 py-3.5 border-b border-[var(--line)]">
-                    <span className="w-9 h-9 shrink-0 border border-[var(--line)] rounded-full flex items-center justify-center text-[15px] text-[var(--ink-3)] transition-all duration-500 group-hover:border-[var(--vermilion)] group-hover:text-[var(--vermilion)] group-hover:rotate-[-8deg]">
-                      {x.glyph}
-                    </span>
-                    <span className="font-bold text-[17px] group-hover:text-[var(--vermilion)] transition-colors">{x.t}</span>
-                    <span className="ml-auto text-[12.5px] text-[var(--ink-3)]">{x.d}</span>
-                    <span className="text-[var(--ink-3)] transition-transform duration-500 group-hover:translate-x-1 group-hover:text-[var(--vermilion)]" aria-hidden>→</span>
-                  </Link>
-                ))}
-              </div>
-            </PaperCard>
-          </Reveal>
+              </Reveal>
+            ))}
+          </div>
         </div>
+      </section>
 
-        <InkDivider className="mt-16" />
-        <p className="text-center text-[13px] text-[var(--ink-3)] mt-5 tracking-wide">
-          「操千曲而后晓声，观千剑而后识器」—— 先读 <Link to="/guide" className="text-[var(--vermilion)] hover:underline">方法指南</Link>，再进真题。
-        </p>
-      </div>
+      <section className="gates-section" aria-labelledby="gates-title">
+        <div className="wide-container">
+          <div className="gates-heading">
+            <Reveal>
+              <div className="chapter-kicker">卷三 · 修行</div>
+              <h2 id="gates-title">六种去处，<br />各自<span>有功。</span></h2>
+            </Reveal>
+            <Reveal delay={0.1} className="continue-scroll">
+              <span className="continue-label">CONTINUE READING</span>
+              {lastPassage ? (
+                <><p>上次读至</p><strong>{lastPassage.year}<small> 年 · Text {lastPassage.textNo}</small></strong></>
+              ) : (
+                <><p>新卷初展</p><strong>从第一篇，<small>写下第一笔。</small></strong></>
+              )}
+              {startPassage && <Link to={`/practice/${startPassage.id}`}>回到文章 <span>↗</span></Link>}
+            </Reveal>
+          </div>
+          <div className="gate-list">
+            {GATES.map((gate, i) => (
+              <Reveal key={gate.to} delay={Math.min(i * 0.055, 0.25)}>
+                <Link to={gate.to} className="study-gate">
+                  <span className="gate-number">{String(i + 1).padStart(2, "0")}</span>
+                  <span className="gate-glyph" aria-hidden="true">{gate.glyph}</span>
+                  <span className="gate-title"><small>{gate.en}</small><strong>{gate.title}</strong></span>
+                  <span className="gate-desc">{gate.desc}</span>
+                  <span className="gate-arrow" aria-hidden="true">↗</span>
+                </Link>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="home-finale">
+        <div className="finale-sun" aria-hidden="true" />
+        <Reveal className="finale-content">
+          <span>操千曲而后晓声，观千剑而后识器</span>
+          <h2>下一笔，落在真题里。</h2>
+          <Link to={startPassage ? `/practice/${startPassage.id}` : "/library"} className="finale-link">现在开卷 <i>→</i></Link>
+        </Reveal>
+      </section>
     </div>
   );
 }

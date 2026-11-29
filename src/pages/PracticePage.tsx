@@ -206,33 +206,19 @@ export default function PracticePage() {
   const verdicts = result?.verdicts ?? {};
 
   return (
-    <div>
-      {/* 页头 */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-7 border-b border-[var(--line)] pb-5">
-        <div>
-          <Link to="/library" className="text-[13px] text-[var(--ink-3)] hover:text-[var(--vermilion)]">← 真题库</Link>
-          <div className="meta-label mt-3 mb-1">REAL EXAM · READING SCROLL</div>
-          <h1 className="hero-title text-[34px] md:text-[40px] mt-1">
-            {passage.year} 年 · 英语一 · Text {passage.textNo}
-          </h1>
+    <div className="practice-page">
+      {/* 暗色卷签只负责定位与动作；英文正文仍留在高对比纸面上 */}
+      <div className="practice-hero">
+        <div className="practice-year-bg" aria-hidden="true">{passage.year}</div>
+        <div className="practice-hero-main">
+          <Link to="/library" className="practice-back">← 收入真题藏卷</Link>
+          <div className="chapter-kicker light">READING SCROLL · 第 {passage.textNo} 篇</div>
+          <h1><span>{passage.year}</span><small>年 · 英语一</small><strong>Text 0{passage.textNo}</strong></h1>
         </div>
-        <div className="flex items-center gap-3 text-[13px] text-[var(--ink-3)]">
-          <StatusDot ok={passage.verifyStatus === "verified"} warn={passage.verifyStatus !== "verified"} />
-          {passage.verifyStatus === "verified" ? "双源校验一致" : "单源语料"}
-          {user && (
-            <Link
-              to={`/interactive/exam/${passageId}`}
-              className="px-3 py-1.5 bg-[var(--bamboo)] text-[var(--paper)] rounded-[2px] text-[13px] font-bold print-shadow hover:opacity-90"
-            >
-              跟我练 · 逐题走步
-            </Link>
-          )}
-          <button
-            onClick={() => setHistoryOpen(!historyOpen)}
-            className="px-3 py-1.5 border border-[var(--line)] rounded-[2px] text-[13px] hover:border-[var(--ink-2)] text-[var(--ink-2)]"
-          >
-            解析历史
-          </button>
+        <div className="practice-actions">
+          <span className="practice-verified"><StatusDot ok={passage.verifyStatus === "verified"} warn={passage.verifyStatus !== "verified"} />{passage.verifyStatus === "verified" ? "双源校验一致" : "单源语料"}</span>
+          {user && <Link to={`/interactive/exam/${passageId}`} className="practice-guided">跟我练 · 逐题走步 ↗</Link>}
+          <button onClick={() => setHistoryOpen(!historyOpen)} className="practice-history">解析历史</button>
         </div>
       </div>
 
@@ -260,9 +246,9 @@ export default function PracticePage() {
         </PaperCard>
       )}
 
-      <div className="grid lg:grid-cols-[220px_1fr] gap-6">
+      <div className="practice-workspace grid lg:grid-cols-[190px_1fr] gap-8">
         {/* SOP 步骤侧栏 */}
-        <aside className="hidden lg:block">
+        <aside className="practice-rail hidden lg:block">
           <div className="sticky top-24">
             <div className="meta-label mb-4">SOP · 六步引导</div>
             <div className="space-y-1">

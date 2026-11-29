@@ -15,12 +15,13 @@ const MATERIAL_KIND_ZH = { template: "模板", sentence: "句式", note: "笔记
 function NewDraftCard() {
   const nav = useNavigate();
   const utils = trpc.useUtils();
+  const { user } = useUser();
   const startDraft = trpc.essay.startDraft.useMutation();
   const [essayType, setEssayType] = useState<keyof typeof TYPE_ZH>("letter");
   const [mode, setMode] = useState<"guided" | "auto">("guided");
   const [prompt, setPrompt] = useState("");
   const [useMaterials, setUseMaterials] = useState(false);
-  const { data: materials } = trpc.essay.materialList.useQuery();
+  const { data: materials } = trpc.essay.materialList.useQuery(undefined, { enabled: !!user });
 
   const go = async () => {
     const r = await startDraft.mutateAsync({ essayType, prompt: prompt.trim(), useMaterials, mode });
@@ -67,7 +68,7 @@ function NewDraftCard() {
         <span className="flex-1" />
         <button
           onClick={() => void go()}
-          disabled={startDraft.isPending || prompt.trim().length < 5}
+          disabled={startDraft.isPending || prompt.trim().length < 5 || !user}
           className="px-6 py-2.5 text-[14px] font-bold bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] print-shadow hover:opacity-90 disabled:opacity-40"
         >
           {startDraft.isPending ? "AI 拟提纲中…（约 30 秒）" : "开写 →"}
@@ -84,7 +85,8 @@ function NewDraftCard() {
 
 function DraftsCard() {
   const utils = trpc.useUtils();
-  const { data: drafts } = trpc.essay.draftList.useQuery();
+  const { user } = useUser();
+  const { data: drafts } = trpc.essay.draftList.useQuery(undefined, { enabled: !!user });
   const removeDraft = trpc.essay.removeDraft.useMutation({ onSuccess: () => void utils.essay.draftList.invalidate() });
   if (!drafts || drafts.length === 0) return null;
   return (
@@ -119,10 +121,11 @@ function DraftsCard() {
 
 function EssaysCard() {
   const utils = trpc.useUtils();
-  const { data: essays, isLoading } = trpc.essay.list.useQuery();
+  const { user } = useUser();
+  const { data: essays, isLoading } = trpc.essay.list.useQuery(undefined, { enabled: !!user });
   const remove = trpc.essay.remove.useMutation({ onSuccess: () => void utils.essay.list.invalidate() });
   const [openId, setOpenId] = useState<number | null>(null);
-  const { data: detail } = trpc.essay.detail.useQuery({ id: openId! }, { enabled: openId != null });
+  const { data: detail } = trpc.essay.detail.useQuery({ id: openId! }, { enabled: openId != null && !!user });
   const review = trpc.essay.review.useMutation({ onSuccess: () => { void utils.essay.list.invalidate(); void utils.essay.detail.invalidate(); } });
 
   return (
@@ -275,7 +278,8 @@ function ReviewView({ review }: { review: Record<string, unknown> }) {
 
 function MaterialsCard() {
   const utils = trpc.useUtils();
-  const { data: rows, isLoading } = trpc.essay.materialList.useQuery();
+  const { user } = useUser();
+  const { data: rows, isLoading } = trpc.essay.materialList.useQuery(undefined, { enabled: !!user });
   const save = trpc.essay.materialSave.useMutation({ onSuccess: () => void utils.essay.materialList.invalidate() });
   const remove = trpc.essay.materialRemove.useMutation({ onSuccess: () => void utils.essay.materialList.invalidate() });
   const [open, setOpen] = useState(false);

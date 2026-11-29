@@ -1,96 +1,72 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
-import { BrushTitle, InkReveal, PaperCard, StatusDot } from "@/components/ink/decor";
+import { StatusDot } from "@/components/ink/decor";
+import { Reveal } from "@/components/ink/motion";
+import { useUser } from "@/hooks/useUser";
 
 export default function LibraryPage() {
+  const { user } = useUser();
   const { data: passages, isLoading } = trpc.passage.list.useQuery();
-  const { data: stats } = trpc.agent.stats.useQuery();
+  const { data: stats } = trpc.agent.stats.useQuery(undefined, {
+    enabled: !!user,
+  });
   const [yearFilter, setYearFilter] = useState<number | 0>(0);
 
   const years = useMemo(() => [...new Set((passages ?? []).map((p) => p.year))].sort((a, b) => b - a), [passages]);
   const shown = (passages ?? []).filter((p) => yearFilter === 0 || p.year === yearFilter);
-  // 警示说明按年份去重：同一年的 4 篇同源同说明，逐卡重复 68 次只是噪音；
-  // 每个年份只在第一张卡上展示，其余三篇静默（年份筛选视图下同理）
-  const firstOfYear = useMemo(() => {
-    const m = new Map<number, number>();
-    for (const p of shown) if (!m.has(p.year)) m.set(p.year, p.id);
-    return m;
-  }, [shown]);
-  const noteOfYear = useMemo(() => {
-    const m = new Map<number, string>();
-    for (const p of shown) if (p.verifyNote && !m.has(p.year)) m.set(p.year, p.verifyNote);
-    return m;
-  }, [shown]);
+  const volumes = useMemo(() => years.filter((y) => yearFilter === 0 || y === yearFilter).map((year) => ({
+    year,
+    items: shown.filter((p) => p.year === year).sort((a, b) => a.textNo - b.textNo),
+    note: shown.find((p) => p.year === year)?.verifyNote,
+  })), [years, shown, yearFilter]);
 
   return (
-    <div>
-      <InkReveal className="relative mb-10 flex flex-wrap items-end justify-between gap-6 border-b border-[var(--line)] pb-8">
-        <div>
-          <div className="meta-label mb-3 flex items-center gap-3"><span className="inline-block h-px w-9 bg-[var(--vermilion)]" />REAL EXAMS · 2010—2026</div>
-          <h1 className="text-[54px] leading-none">
-            <BrushTitle vermilion>真题库</BrushTitle>
-          </h1>
-          <p className="text-[var(--ink-2)] mt-4 text-[15px] tracking-wide">
-            英语一 · 传统阅读 Text 1–4 · 共 {passages?.length ?? "…"} 篇 · 340 题
-          </p>
+    <div className="archive-page">
+      <section className="archive-hero">
+        <div className="archive-hero-sun" aria-hidden="true" />
+        <div className="archive-hero-character" aria-hidden="true">藏</div>
+        <div className="archive-hero-copy">
+          <div className="chapter-kicker light">卷四 · 真题藏卷</div>
+          <h1>十七年文章，<br /><span>在此等一位读者。</span></h1>
+          <p>REAL EXAMS · ENGLISH I · 2010—2026</p>
         </div>
-        <div className="hero-side-note hidden xl:block absolute right-0 bottom-28" aria-hidden>十七年真题 · 一卷一功夫</div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setYearFilter(0)}
-            className={`px-3 py-1 text-[14px] border rounded-[2px] ${yearFilter === 0 ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)] text-[var(--ink-2)]"}`}
-          >
-            全部
-          </button>
-          {years.map((y) => (
-            <button
-              key={y}
-              onClick={() => setYearFilter(y)}
-              className={`px-3 py-1 text-[14px] border rounded-[2px] ${yearFilter === y ? "border-[var(--vermilion)] text-[var(--vermilion)] font-bold" : "border-[var(--line)] text-[var(--ink-2)]"}`}
-            >
-              {y}
-            </button>
-          ))}
-        </div>
-      </InkReveal>
+        <div className="archive-count"><strong>{passages?.length ?? "—"}</strong><span>篇文章<br />三百四十道题</span></div>
+        <div className="archive-hero-note" aria-hidden="true">每一篇，都是一次重新理解世界的机会</div>
+      </section>
 
-      {isLoading && <p className="text-[var(--ink-3)]">载入真题中……</p>}
-
-      <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
-        {shown.map((p, i) => (
-          <InkReveal key={p.id} delay={Math.min(i, 8) * 50}>
-            <Link to={`/practice/${p.id}`}>
-              <PaperCard className="paper-lift p-5 h-full hover:print-shadow transition-shadow" frame>
-                <div className="flex items-center justify-between mb-3">
-                  <span className="meta-label">TEXT {p.textNo}</span>
-                  <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-3)]">
-                    <StatusDot ok={p.verifyStatus === "verified"} warn={p.verifyStatus !== "verified"} />
-                    {p.verifyStatus === "verified" ? "双源校验" : "单源"}
-                  </span>
-                </div>
-                <div className="hero-title text-[38px] leading-none mb-2">{p.year}</div>
-                <div className="text-[14px] text-[var(--ink-3)]">
-                  {p.paraCount} 个自然段 · 5 题
-                </div>
-                {noteOfYear.get(p.year) && firstOfYear.get(p.year) === p.id && (
-                  <div className="text-[12px] text-[#b98a2f] mt-2 leading-snug">
-                    △ {noteOfYear.get(p.year)!.slice(0, 40)}
-                    <span className="text-[var(--ink-3)]">（本年四篇同）</span>
-                  </div>
-                )}
-                <div className="mt-4 text-[14px] text-[var(--vermilion)] font-bold">开始练习 →</div>
-              </PaperCard>
-            </Link>
-          </InkReveal>
+      <div className="archive-year-index" aria-label="按年份筛选">
+        <button onClick={() => setYearFilter(0)} className={yearFilter === 0 ? "is-active" : ""}><span>全卷</span><small>ALL</small></button>
+        {years.map((year) => (
+          <button key={year} onClick={() => setYearFilter(year)} className={yearFilter === year ? "is-active" : ""}><span>{year}</span><small>年卷</small></button>
         ))}
       </div>
 
-      {stats && (
-        <p className="text-center text-[13px] text-[var(--ink-3)] mt-10">
-          已完成 {stats.donePassages} / {stats.totalPassages} 篇
-        </p>
-      )}
+      <div className="archive-subhead">
+        <span>{yearFilter === 0 ? "按年编次 · 由近及远" : `${yearFilter} 年卷 · 四篇全文`}</span>
+        {stats && <span>你已读完 {stats.donePassages} / {stats.totalPassages} 篇</span>}
+      </div>
+
+      {isLoading && <p className="text-[var(--ink-3)] py-16">正在开启藏卷……</p>}
+
+      <div className="archive-volumes">
+        {volumes.map((volume, vi) => (
+          <Reveal key={volume.year} delay={Math.min(vi * 0.04, 0.2)} className="archive-volume">
+            <div className="archive-year-mark"><small>年卷</small><strong>{volume.year}</strong><i /></div>
+            <div className="archive-texts">
+              {volume.note && <p className="archive-note">△ {volume.note}<span>本年四篇同源说明</span></p>}
+              {volume.items.map((p) => (
+                <Link key={p.id} to={`/practice/${p.id}`} className="archive-entry">
+                  <span className="archive-text-no"><small>TEXT</small><strong>0{p.textNo}</strong></span>
+                  <span className="archive-entry-title"><strong>英语一 · 传统阅读</strong><small>{p.paraCount} 个自然段 · 五道题 · 全文精读</small></span>
+                  <span className="archive-verified"><StatusDot ok={p.verifyStatus === "verified"} warn={p.verifyStatus !== "verified"} />{p.verifyStatus === "verified" ? "双源校验" : "单源收录"}</span>
+                  <span className="archive-open">展卷 <i>↗</i></span>
+                </Link>
+              ))}
+            </div>
+          </Reveal>
+        ))}
+      </div>
     </div>
   );
 }
