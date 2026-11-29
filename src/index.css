@@ -2,6 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 本地书法字体：按全站实际用字子集化，单文件、零外链 */
+@font-face {
+  font-family: "Ma Shan Zheng";
+  src: url("/fonts/ma-shan-zheng-subset.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 /* ============ 水墨国风 · 设计 token ============ */
 :root {
   /* 色 */
@@ -18,7 +27,7 @@
   --font-zh: "Noto Serif SC", "Songti SC", "SimSun", serif;
   --font-en: Georgia, "Noto Serif SC", serif;
   --font-mono: "Courier New", monospace;
-  --font-brush: "Zhi Mang Xing", "Noto Serif SC", serif;
+  --font-brush: "Ma Shan Zheng", "Zhi Mang Xing", "Noto Serif SC", serif;
   /* 动 */
   --ease-ink: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -128,6 +137,226 @@ body {
 .vertical-rl {
   writing-mode: vertical-rl;
   letter-spacing: 0.35em;
+}
+
+/* ============ 活山水 · 电影级首页与全站动效基座 ============ */
+.hero-stage {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 70% 45% at 76% 20%, rgba(177, 58, 42, 0.045), transparent 70%),
+    var(--paper);
+}
+.hero-landscape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.94;
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+}
+html[data-theme="dark"] .hero-landscape {
+  opacity: 0.2;
+  mix-blend-mode: screen;
+}
+.hero-title {
+  font-family: var(--font-brush);
+  font-weight: 400;
+  letter-spacing: 0.055em;
+  line-height: 1.04;
+  text-shadow: 0 1px 0 rgba(246, 242, 232, 0.35);
+}
+.hero-side-note {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.42em;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.hero-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--paper) 0%, color-mix(in srgb, var(--paper) 76%, transparent) 24%, transparent 62%);
+}
+.hero-fade-bottom {
+  position: absolute;
+  inset: auto 0 0;
+  height: 28%;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--paper));
+}
+
+/* 墨钮：主钮如一方焦墨，hover 时朱砂从笔锋下晕开 */
+.ink-btn {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65em;
+  overflow: hidden;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  padding: 0.78em 1.6em;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  transition: color 0.45s var(--ease-ink), border-color 0.45s var(--ease-ink), transform 0.45s var(--ease-ink), box-shadow 0.45s var(--ease-ink);
+}
+.ink-btn::before {
+  content: "";
+  position: absolute;
+  inset: -30% -12%;
+  z-index: -1;
+  background: var(--vermilion-deep);
+  transform: translateX(-104%) skewX(-12deg);
+  transition: transform 0.55s var(--ease-ink);
+}
+.ink-btn:hover::before {
+  transform: translateX(0) skewX(0);
+}
+.ink-btn:hover {
+  color: var(--paper);
+  border-color: var(--vermilion-deep);
+  transform: translateY(-2px);
+  box-shadow: 3px 4px 0 rgba(16, 16, 16, 0.28);
+}
+.ink-btn:active {
+  transform: translateY(0);
+}
+.ink-btn-primary {
+  color: var(--paper);
+  background: var(--ink);
+  box-shadow: 3px 3px 0 rgba(16, 16, 16, 0.32);
+}
+.ink-btn-ghost {
+  color: var(--ink-2);
+  background: rgba(246, 242, 232, 0.35);
+  border-color: var(--ink-3);
+}
+
+/* 卷轴卡片：装裱双线 + 轻微抬升，仍保持纸的硬度 */
+.paper-panel {
+  background-image: linear-gradient(115deg, color-mix(in srgb, var(--paper) 96%, var(--ink)) 0%, var(--paper) 38%, color-mix(in srgb, var(--paper) 97%, var(--line)) 100%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--paper) 70%, #fff);
+}
+.paper-lift {
+  transition: transform 0.5s var(--ease-ink), box-shadow 0.5s var(--ease-ink), border-color 0.5s var(--ease-ink);
+}
+.paper-lift:hover {
+  transform: translateY(-4px);
+  border-color: var(--ink-2);
+  box-shadow: 0 14px 34px -24px rgba(16, 16, 16, 0.65), 3px 4px 0 rgba(16, 16, 16, 0.18);
+}
+.book-frame {
+  position: relative;
+}
+.book-frame::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  pointer-events: none;
+}
+
+/* 六步长卷：大号汉字序号像木刻水印 */
+.sop-tile {
+  position: relative;
+  overflow: hidden;
+}
+.sop-tile .sop-num {
+  position: absolute;
+  right: 12px;
+  top: -20px;
+  font-family: var(--font-brush);
+  font-size: 104px;
+  line-height: 1;
+  color: var(--ink);
+  opacity: 0.055;
+  transition: opacity 0.5s var(--ease-ink), transform 0.6s var(--ease-ink), color 0.5s var(--ease-ink);
+  pointer-events: none;
+}
+.sop-tile:hover .sop-num {
+  opacity: 0.14;
+  color: var(--vermilion);
+  transform: translate(-6px, 5px) rotate(-4deg);
+}
+.sop-tile .sop-inkline {
+  transform-origin: left;
+  transform: scaleX(0.16);
+  transition: transform 0.65s var(--ease-ink), background 0.5s var(--ease-ink);
+}
+.sop-tile:hover .sop-inkline {
+  transform: scaleX(1);
+  background: var(--vermilion);
+}
+
+/* 页首转场：像揭开一页，而不是闪跳 */
+@keyframes page-unfold {
+  from { opacity: 0; transform: translateY(14px); filter: blur(7px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+.page-enter {
+  animation: page-unfold 0.65s var(--ease-ink) both;
+}
+
+/* 顶栏：离顶后收成一条细墨线 */
+.site-header {
+  transition: box-shadow 0.45s var(--ease-ink), background 0.45s var(--ease-ink);
+}
+.site-header.is-scrolled {
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  box-shadow: 0 12px 28px -26px rgba(16, 16, 16, 0.9);
+}
+.brand-brush {
+  font-family: var(--font-brush);
+  font-size: 27px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+}
+
+/* 向下展卷提示 */
+@keyframes scroll-cue {
+  0%, 100% { transform: translateY(0); opacity: 0.45; }
+  50% { transform: translateY(8px); opacity: 1; }
+}
+.scroll-cue {
+  animation: scroll-cue 2.8s ease-in-out infinite;
+}
+
+/* 首屏印章旁的淡墨圆，让构图有呼吸 */
+.ink-orbit {
+  border: 1px solid color-mix(in srgb, var(--ink-3) 40%, transparent);
+  border-radius: 999px;
+}
+
+@media (max-width: 639.98px) {
+  .hero-landscape {
+    top: 240px;
+    height: calc(100% - 240px);
+    opacity: 0.76;
+  }
+  .hero-stage::after {
+    background: linear-gradient(180deg, var(--paper) 0%, color-mix(in srgb, var(--paper) 70%, transparent) 40%, transparent 78%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter,
+  .scroll-cue {
+    animation: none !important;
+  }
+  .ink-btn,
+  .ink-btn::before,
+  .paper-lift,
+  .sop-tile .sop-num,
+  .sop-tile .sop-inkline {
+    transition: none !important;
+  }
 }
 
 /* 英文阅读正文：大字宽松 */

@@ -31,6 +31,8 @@ export default defineConfig({
   envDir: path.resolve(__dirname),
   build: {
     outDir: path.resolve(__dirname, "dist/public"),
-    emptyOutDir: true,
+    // 持久挂载目录在大量中文子集字体文件上可能出现 rmdir ENOTEMPTY；
+    // 不预清空，index.html 始终指向最新 hash 资产，旧资产由部署清理策略处理。
+    emptyOutDir: false,
   },
 });

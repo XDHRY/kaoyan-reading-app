@@ -105,6 +105,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const immersive = useImmersiveState();
+  const [scrolled, setScrolled] = useState(false);
   useGlobalShortcuts(() => setHelpOpen(true));
   const { label: fsLabel, cycle } = useFontSize();
   const { user } = useUser();
@@ -121,16 +122,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
     window.scrollTo(0, 0);
   }, [pathname]);
 
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   return (
     <div className="min-h-screen">
       {/* 顶栏 */}
-      <header className="sticky top-0 z-50 bg-[var(--paper)]/95 backdrop-blur-sm hairline-b">
+      <header className={`site-header sticky top-0 z-50 bg-[var(--paper)]/95 backdrop-blur-sm hairline-b ${scrolled ? "is-scrolled" : ""}`}>
         <div className="max-w-[1400px] mx-auto px-4 md:px-8 h-16 flex items-center gap-3 md:gap-5">
           <Link to="/" className="flex items-center gap-3 shrink-0">
             <Seal size={40} seed="brand" text="考研阅读" center="阅" />
             <div className="leading-tight hidden sm:block">
-              <div className="font-bold text-[17px] tracking-wide">考研传统阅读</div>
-              <div className="meta-label">PAPER · INK · METHOD</div>
+              <div className="brand-brush">纸上功夫</div>
+              <div className="meta-label mt-1">考研传统阅读 · PAPER & INK</div>
             </div>
           </Link>
           {/* 桌面端顶栏导航；窄屏由底部 TabBar + 更多抽屉接管，避免上下双导航 */}
@@ -181,7 +189,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </header>
 
       <main className="max-w-[1400px] mx-auto px-4 md:px-8 py-8">
-        <AnalysisPrefProvider>{children}</AnalysisPrefProvider>
+        <AnalysisPrefProvider>
+          <div key={pathname} className="page-enter">{children}</div>
+        </AnalysisPrefProvider>
       </main>
 
       <footer className="hairline-b border-t border-[var(--line)] mt-16 mb-28 md:mb-0">

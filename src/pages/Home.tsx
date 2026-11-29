@@ -2,9 +2,13 @@ import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useUser } from "@/hooks/useUser";
 import { OnboardingTour } from "@/components/OnboardingTour";
-import { Seal, StepSeal } from "@/components/ink/Seal";
-import { BrushTitle, InkReveal, PaperCard, InkDivider } from "@/components/ink/decor";
+import { Seal } from "@/components/ink/Seal";
+import { BrushTitle, PaperCard, InkDivider } from "@/components/ink/decor";
+import { InkLandscape } from "@/components/ink/InkLandscape";
+import { BrushIn, Reveal, CountUp } from "@/components/ink/motion";
 import { SOP_STEPS } from "@contracts/types";
+
+const CN_NUM = ["壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌"];
 
 function StatCell({
   label,
@@ -13,19 +17,19 @@ function StatCell({
   vermilion = false,
 }: {
   label: string;
-  value: string | number;
+  value: number | undefined;
   unit?: string;
   vermilion?: boolean;
 }) {
   return (
-    <div className="px-6 py-6 text-center hairline-r last:border-r-0">
-      <div className="meta-label mb-2">{label}</div>
+    <div className="relative px-4 md:px-6 py-7 text-center hairline-r last:border-r-0">
+      <div className="meta-label mb-3">{label}</div>
       <div
-        className="text-[44px] leading-none font-bold"
-        style={{ color: vermilion ? "var(--vermilion)" : "var(--ink)", fontFamily: "var(--font-zh)" }}
+        className="text-[40px] md:text-[48px] leading-none font-black tabular-nums"
+        style={{ color: vermilion ? "var(--vermilion)" : "var(--ink)" }}
       >
-        {value}
-        {unit && <span className="text-[16px] text-[var(--ink-3)] ml-1">{unit}</span>}
+        {value === undefined ? "—" : <CountUp value={value} />}
+        {unit && <span className="text-[14px] text-[var(--ink-3)] ml-1.5 font-normal">{unit}</span>}
       </div>
     </div>
   );
@@ -37,10 +41,10 @@ export default function Home() {
   const { data: passages } = trpc.passage.list.useQuery();
   const { data: siteInfo } = trpc.auth.siteInfo.useQuery(undefined, { staleTime: 60_000 });
 
-  const nextPassage = (passages ?? [])[0]; // 列表按年份倒序，取最新一篇
+  const nextPassage = (passages ?? [])[0];
   const lastPassage = passages?.find((p) => p.id === stats?.lastPassageId);
+  const startPassage = lastPassage ?? nextPassage;
 
-  // 公告横幅只露摘要（标题 + 首行截断），全文请到 工单 · 公告榜 阅读
   const announcement = siteInfo?.announcement ?? "";
   const annTitle = announcement.match(/^【[^】]*】/)?.[0] ?? "";
   const annBody = announcement.slice(annTitle.length).replace(/\s+/g, " ").trim();
@@ -49,152 +53,179 @@ export default function Home() {
   return (
     <div>
       <OnboardingTour />
-      {announcement && (
-        <Link to="/tickets?tab=notices" className="block mb-8 group" aria-label="查看公告全文">
-          <PaperCard frame className="px-5 py-3.5 flex items-center gap-3 transition-colors group-hover:border-[var(--vermilion)]">
-            <span className="shrink-0 text-[12px] px-2 py-0.5 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] font-bold">公告</span>
-            <p className="text-[14.5px] leading-relaxed truncate min-w-0 flex-1">
-              {annTitle && <span className="font-bold">{annTitle} </span>}
-              {annDigest}
-            </p>
-            <span className="shrink-0 text-[12px] text-[var(--ink-3)] transition-colors group-hover:text-[var(--vermilion)]">
-              公告榜 →
-            </span>
-          </PaperCard>
-        </Link>
-      )}
-      {/* 题字区：水墨山水衬底 + 竖排 + 印章落款 */}
-      <div className="relative flex items-start justify-between mb-10 overflow-hidden rounded-[2px]">
-        <img src="/art/ink-hero.jpg" alt="" aria-hidden className="ink-hero-art" loading="eager" />
-        <InkReveal className="relative z-10 py-4 md:py-8 pl-1 md:pl-4">
-          <div className="meta-label mb-3">KAOYAN ENGLISH I · 2010—2026</div>
-          <h1 className="text-[40px] md:text-[52px] font-black leading-tight tracking-wide">
-            <BrushTitle vermilion>纸上功夫</BrushTitle>
-            <span className="block text-[22px] md:text-[28px] font-bold text-[var(--ink-2)] mt-3 tracking-wider">
-              六步审题答题法，AI 全程陪跑
-            </span>
-          </h1>
-        </InkReveal>
-        <InkReveal delay={200} className="hidden md:block relative z-10 py-8 pr-2">
-          <Seal size={110} seed="home-hero" text="考研阅读·纸上功夫" center="阅" animate />
-        </InkReveal>
-      </div>
 
-      {/* 进度榜：发丝线分隔统计格 */}
-      <InkReveal delay={100}>
-        <PaperCard frame className="mb-8">
-          <div className="grid grid-cols-2 md:grid-cols-4 divide-x-0">
-            <StatCell label="已练篇章" value={stats?.donePassages ?? "—"} unit={`/ ${stats?.totalPassages ?? 68}`} />
-            <StatCell label="答题正确率" value={stats ? `${stats.accuracy}%` : "—"} vermilion />
-            <StatCell label="待攻克错题" value={stats?.wrongOpen ?? "—"} unit="道" />
-            <StatCell label="连续学习" value={stats?.streak ?? "—"} unit="天" />
-          </div>
-        </PaperCard>
-      </InkReveal>
-
-      <div className="grid md:grid-cols-5 gap-8">
-        {/* SOP 图谱缩略 */}
-        <InkReveal delay={200} className="md:col-span-3">
-          <PaperCard className="p-6 h-full">
-            <div className="flex items-center justify-between mb-5">
-              <BrushTitle as="h2" className="text-[22px]">
-                做题六步图谱
-              </BrushTitle>
-              <Link to="/sop" className="text-[14px] text-[var(--vermilion)] hover:underline shrink-0">
-                展开全图 →
-              </Link>
-            </div>
-            <div className="space-y-0">
-              {SOP_STEPS.map((s, i) => (
-                <div key={s.id} className="flex items-center gap-4 group">
-                  <div className="flex flex-col items-center">
-                    <StepSeal num={s.num} seed={`home-${s.id}`} done={(stats?.donePassages ?? 0) > 0} />
-                    {i < SOP_STEPS.length - 1 && (
-                      <svg width="2" height="26" aria-hidden="true">
-                        <line x1="1" y1="0" x2="1" y2="26" stroke="var(--ink-3)" strokeWidth="1.5" strokeDasharray="3 3" />
-                      </svg>
-                    )}
-                  </div>
-                  <Link
-                    to={`/sop#${s.id}`}
-                    className="flex-1 py-2.5 flex items-baseline gap-3 border-b border-[var(--line)] group-last:border-b-0 hover:bg-[var(--paper-deep)]/60 px-2 transition-colors"
-                  >
-                    <span className="font-bold text-[17px]">{s.name}</span>
-                    <span className="meta-label">{s.nameEn}</span>
-                  </Link>
+      {/* 首屏 · 活山水长卷：近崖孤松、三段远山、流雾飞鸟，全是代码笔墨 */}
+      <section className="hero-stage -mx-4 md:-mx-8 -mt-8 mb-12 overflow-hidden">
+        <InkLandscape className="hero-landscape" />
+        <div className="hero-fade-bottom" />
+        <div className="relative z-10 min-h-[calc(86svh-4rem)] px-6 md:px-14 lg:px-20 pt-14 md:pt-20 pb-10 flex flex-col">
+          <div className="flex-1 grid md:grid-cols-[1fr_auto] gap-10 items-center">
+            <div className="max-w-[780px]">
+              <BrushIn>
+                <div className="flex items-center gap-4 mb-7">
+                  <span className="inline-block h-px w-12 bg-[var(--vermilion)]" />
+                  <span className="meta-label">KAOYAN ENGLISH I · 2010—2026</span>
                 </div>
-              ))}
+              </BrushIn>
+              <BrushIn delay={0.12}>
+                <h1 className="hero-title text-[68px] sm:text-[82px] md:text-[126px] lg:text-[146px]">
+                  纸上<span className="text-[var(--vermilion-deep)]">功夫</span>
+                </h1>
+              </BrushIn>
+              <BrushIn delay={0.26}>
+                <p className="mt-6 text-[21px] md:text-[27px] font-bold tracking-[0.16em] text-[var(--ink-2)]">
+                  六步审题答题法，AI 全程陪跑
+                </p>
+                <p className="mt-3 max-w-[520px] text-[14.5px] md:text-[15.5px] leading-loose text-[var(--ink-3)]">
+                  把每一篇真题读成一幅有章法的长卷。定位有出处，拆解有笔路，错题有回响。
+                </p>
+              </BrushIn>
+              <BrushIn delay={0.4} className="mt-9 flex flex-wrap items-center gap-4">
+                {startPassage && (
+                  <Link to={`/practice/${startPassage.id}`} className="ink-btn ink-btn-primary">
+                    {lastPassage ? "展卷 · 接着练" : "开卷 · 从真题开始"}
+                    <span aria-hidden>→</span>
+                  </Link>
+                )}
+                <Link to="/guide" className="ink-btn ink-btn-ghost">
+                  先读方法指南
+                </Link>
+              </BrushIn>
+            </div>
+
+            <BrushIn delay={0.52} className="hidden md:flex items-center gap-9 pr-2 lg:pr-8">
+              <div className="hero-side-note select-none" aria-hidden>
+                读书破万卷 · 下笔如有神
+              </div>
+              <div className="ink-orbit relative w-[176px] h-[176px] flex items-center justify-center">
+                <span className="absolute inset-3 rounded-full border border-dashed border-[var(--line)]" aria-hidden />
+                <Seal size={112} seed="home-hero" text="考研阅读·纸上功夫" center="阅" animate />
+              </div>
+            </BrushIn>
+          </div>
+
+          <BrushIn delay={0.72} className="mt-12 flex items-end justify-between">
+            <div className="meta-label hidden sm:block">A LIVING INK SCROLL · 以墨为骨，以纸为息</div>
+            <a href="#study-scroll" className="scroll-cue flex flex-col items-center gap-1 text-[var(--ink-3)] text-[12px] tracking-[0.25em]">
+              展卷
+              <span aria-hidden className="text-[17px]">↓</span>
+            </a>
+          </BrushIn>
+        </div>
+      </section>
+
+      <div id="study-scroll" className="scroll-mt-24">
+        {announcement && (
+          <Reveal>
+            <Link to="/tickets?tab=notices" className="block mb-9 group" aria-label="查看公告全文">
+              <PaperCard frame className="paper-lift px-5 py-3.5 flex items-center gap-3 group-hover:border-[var(--vermilion)]">
+                <span className="shrink-0 text-[12px] px-2 py-0.5 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] font-bold">公告</span>
+                <p className="text-[14.5px] leading-relaxed truncate min-w-0 flex-1">
+                  {annTitle && <span className="font-bold">{annTitle} </span>}
+                  {annDigest}
+                </p>
+                <span className="shrink-0 text-[12px] text-[var(--ink-3)] transition-colors group-hover:text-[var(--vermilion)]">公告榜 →</span>
+              </PaperCard>
+            </Link>
+          </Reveal>
+        )}
+
+        {/* 学习进度 · 一方装裱数据卷 */}
+        <Reveal>
+          <PaperCard frame className="mb-14 bg-[var(--paper)]/80">
+            <div className="grid grid-cols-2 md:grid-cols-4">
+              <StatCell label="已练篇章" value={stats?.donePassages} unit={stats ? `/ ${stats.totalPassages}` : ""} />
+              <StatCell label="答题正确率" value={stats?.accuracy} unit="%" vermilion />
+              <StatCell label="待攻克错题" value={stats?.wrongOpen} unit="道" />
+              <StatCell label="连续学习" value={stats?.streak} unit="天" />
             </div>
           </PaperCard>
-        </InkReveal>
+        </Reveal>
 
-        {/* 继续学习 + 快捷入口 */}
-        <InkReveal delay={300} className="md:col-span-2">
-          <div className="space-y-6 h-full flex flex-col">
-            <PaperCard frame className="p-6">
-              <div className="meta-label mb-3">CONTINUE · 继续学习</div>
-              {lastPassage ? (
-                <>
-                  <p className="text-[15px] text-[var(--ink-2)] mb-1">上次练到</p>
-                  <p className="text-[24px] font-bold mb-4">
-                    {lastPassage.year} 年 · Text {lastPassage.textNo}
-                  </p>
-                  <Link
-                    to={`/practice/${lastPassage.id}`}
-                    className="inline-block px-5 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[15px] hover:bg-[var(--vermilion)] transition-colors"
-                  >
-                    接着练 →
-                  </Link>
-                </>
-              ) : (
-                <>
-                  <p className="text-[15px] text-[var(--ink-2)] mb-4">
-                    还没有做题记录。从最新一年真题开始，跟着 SOP 六步走一遍。
-                  </p>
-                  {nextPassage && (
-                    <Link
-                      to={`/practice/${nextPassage.id}`}
-                      className="inline-block px-5 py-2 bg-[var(--ink)] text-[var(--paper)] rounded-[2px] print-shadow text-[15px] hover:bg-[var(--vermilion)] transition-colors"
-                    >
-                      从 {nextPassage.year} 年 Text {nextPassage.textNo} 开始 →
-                    </Link>
-                  )}
-                </>
+        {/* 六步长卷 */}
+        <Reveal>
+          <div className="flex items-end justify-between gap-4 mb-6">
+            <div>
+              <div className="meta-label mb-2">METHOD · 审题答题的笔路</div>
+              <BrushTitle as="h2" className="text-[28px] md:text-[34px]" vermilion>做题六步图谱</BrushTitle>
+            </div>
+            <Link to="/sop" className="text-[14px] text-[var(--vermilion)] hover:underline shrink-0 pb-1">展开全图 →</Link>
+          </div>
+        </Reveal>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-14">
+          {SOP_STEPS.map((s, i) => (
+            <Reveal key={s.id} delay={Math.min(i * 0.06, 0.3)}>
+              <Link to={`/sop#${s.id}`} className="sop-tile paper-lift block h-full border border-[var(--line)] bg-[var(--paper)] rounded-[2px] p-6">
+                <span className="sop-num" aria-hidden>{CN_NUM[i]}</span>
+                <div className="relative">
+                  <div className="meta-label mb-5">{String(i + 1).padStart(2, "0")} · {s.nameEn}</div>
+                  <div className="text-[23px] font-black tracking-wide">{s.name}</div>
+                  <div className="sop-inkline h-[2px] bg-[var(--ink-2)] mt-5" />
+                </div>
+              </Link>
+            </Reveal>
+          ))}
+        </div>
+
+        <div className="grid lg:grid-cols-5 gap-7">
+          <Reveal className="lg:col-span-2">
+            <PaperCard frame className="p-7 h-full flex flex-col justify-between min-h-[300px]">
+              <div>
+                <div className="meta-label mb-5">CONTINUE · 继续学习</div>
+                {lastPassage ? (
+                  <>
+                    <p className="text-[14px] text-[var(--ink-3)] mb-2">上次读到</p>
+                    <p className="hero-title text-[46px] md:text-[54px]">{lastPassage.year}<span className="text-[24px] ml-1">年</span></p>
+                    <p className="text-[22px] font-bold mt-1">Text {lastPassage.textNo}</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="hero-title text-[42px] leading-snug mb-4">开卷有益</p>
+                    <p className="text-[14.5px] text-[var(--ink-2)] leading-loose">
+                      还没有做题记录。从最新一年真题开始，跟着 SOP 六步走一遍。
+                    </p>
+                  </>
+                )}
+              </div>
+              {startPassage && (
+                <Link to={`/practice/${startPassage.id}`} className="ink-btn ink-btn-primary mt-8 self-start">
+                  {lastPassage ? "接着练" : `从 ${startPassage.year} 年 Text ${startPassage.textNo} 开始`}<span aria-hidden>→</span>
+                </Link>
               )}
             </PaperCard>
+          </Reveal>
 
-            <PaperCard className="p-6 flex-1">
-              <div className="meta-label mb-4">SHORTCUTS · 快捷入口</div>
-              <div className="space-y-3">
+          <Reveal delay={0.1} className="lg:col-span-3">
+            <PaperCard className="p-7 h-full">
+              <div className="meta-label mb-5">SHORTCUTS · 快捷入口</div>
+              <div className="grid sm:grid-cols-2 gap-x-7">
                 {[
-                  { to: "/library", t: "真题库", d: "2010–2026 · 68 篇全文" },
-                  { to: "/wrong", t: "错题本", d: "错题自动入册，重练攻克" },
-                  { to: "/vocab", t: "生词本", d: "点词即查，卡片复习" },
-                  { to: "/stats", t: "学习统计", d: "趋势·雷达·日历·进度" },
-                  { to: "/generate", t: "AI 出题", d: "仿考研风格，即出即练" },
-                  { to: "/guide", t: "方法指南", d: "零基础详细说明" },
+                  { to: "/library", t: "真题库", d: "68 篇全文", glyph: "卷" },
+                  { to: "/wrong", t: "错题本", d: "重练攻克", glyph: "改" },
+                  { to: "/vocab", t: "生词本", d: "卡片复习", glyph: "词" },
+                  { to: "/stats", t: "学习统计", d: "趋势与雷达", glyph: "绩" },
+                  { to: "/generate", t: "AI 出题", d: "即出即练", glyph: "拟" },
+                  { to: "/guide", t: "方法指南", d: "零基础说明", glyph: "法" },
                 ].map((x) => (
-                  <Link
-                    key={x.to}
-                    to={x.to}
-                    className="flex items-baseline justify-between py-2 border-b border-[var(--line)] last:border-b-0 hover:px-2 transition-all group"
-                  >
-                    <span className="font-bold text-[16px] group-hover:text-[var(--vermilion)] transition-colors">
-                      {x.t}
+                  <Link key={x.to} to={x.to} className="group flex items-center gap-4 py-3.5 border-b border-[var(--line)]">
+                    <span className="w-9 h-9 shrink-0 border border-[var(--line)] rounded-full flex items-center justify-center text-[15px] text-[var(--ink-3)] transition-all duration-500 group-hover:border-[var(--vermilion)] group-hover:text-[var(--vermilion)] group-hover:rotate-[-8deg]">
+                      {x.glyph}
                     </span>
-                    <span className="text-[13px] text-[var(--ink-3)]">{x.d}</span>
+                    <span className="font-bold text-[17px] group-hover:text-[var(--vermilion)] transition-colors">{x.t}</span>
+                    <span className="ml-auto text-[12.5px] text-[var(--ink-3)]">{x.d}</span>
+                    <span className="text-[var(--ink-3)] transition-transform duration-500 group-hover:translate-x-1 group-hover:text-[var(--vermilion)]" aria-hidden>→</span>
                   </Link>
                 ))}
               </div>
             </PaperCard>
-          </div>
-        </InkReveal>
-      </div>
+          </Reveal>
+        </div>
 
-      <InkDivider className="mt-14" />
-      <p className="text-center text-[13px] text-[var(--ink-3)] mt-4">
-        「操千曲而后晓声，观千剑而后识器」—— 先读 <Link to="/guide" className="text-[var(--vermilion)] hover:underline">方法指南</Link>，再进真题。
-      </p>
+        <InkDivider className="mt-16" />
+        <p className="text-center text-[13px] text-[var(--ink-3)] mt-5 tracking-wide">
+          「操千曲而后晓声，观千剑而后识器」—— 先读 <Link to="/guide" className="text-[var(--vermilion)] hover:underline">方法指南</Link>，再进真题。
+        </p>
+      </div>
     </div>
   );
 }

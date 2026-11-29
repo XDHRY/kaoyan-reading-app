@@ -25,16 +25,17 @@ export default function LibraryPage() {
 
   return (
     <div>
-      <InkReveal className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <InkReveal className="relative mb-10 flex flex-wrap items-end justify-between gap-6 border-b border-[var(--line)] pb-8">
         <div>
-          <div className="meta-label mb-2">REAL EXAMS · 2010—2026</div>
-          <h1 className="text-[34px] font-black">
+          <div className="meta-label mb-3 flex items-center gap-3"><span className="inline-block h-px w-9 bg-[var(--vermilion)]" />REAL EXAMS · 2010—2026</div>
+          <h1 className="text-[54px] leading-none">
             <BrushTitle vermilion>真题库</BrushTitle>
           </h1>
-          <p className="text-[var(--ink-2)] mt-2 text-[15px]">
+          <p className="text-[var(--ink-2)] mt-4 text-[15px] tracking-wide">
             英语一 · 传统阅读 Text 1–4 · 共 {passages?.length ?? "…"} 篇 · 340 题
           </p>
         </div>
+        <div className="hero-side-note hidden xl:block absolute right-0 bottom-28" aria-hidden>十七年真题 · 一卷一功夫</div>
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setYearFilter(0)}
@@ -60,7 +61,7 @@ export default function LibraryPage() {
         {shown.map((p, i) => (
           <InkReveal key={p.id} delay={Math.min(i, 8) * 50}>
             <Link to={`/practice/${p.id}`}>
-              <PaperCard className="p-5 h-full hover:print-shadow transition-shadow" frame>
+              <PaperCard className="paper-lift p-5 h-full hover:print-shadow transition-shadow" frame>
                 <div className="flex items-center justify-between mb-3">
                   <span className="meta-label">TEXT {p.textNo}</span>
                   <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-3)]">
@@ -68,7 +69,7 @@ export default function LibraryPage() {
                     {p.verifyStatus === "verified" ? "双源校验" : "单源"}
                   </span>
                 </div>
-                <div className="text-[26px] font-black leading-none mb-1">{p.year}</div>
+                <div className="hero-title text-[38px] leading-none mb-2">{p.year}</div>
                 <div className="text-[14px] text-[var(--ink-3)]">
                   {p.paraCount} 个自然段 · 5 题
                 </div>

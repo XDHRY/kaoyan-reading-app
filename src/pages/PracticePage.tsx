@@ -208,10 +208,11 @@ export default function PracticePage() {
   return (
     <div>
       {/* 页头 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-7 border-b border-[var(--line)] pb-5">
         <div>
-          <Link to="/library" className="text-[13px] text-[var(--ink-3)] hover:text-[var(--ink)]">← 真题库</Link>
-          <h1 className="text-[28px] font-black mt-1">
+          <Link to="/library" className="text-[13px] text-[var(--ink-3)] hover:text-[var(--vermilion)]">← 真题库</Link>
+          <div className="meta-label mt-3 mb-1">REAL EXAM · READING SCROLL</div>
+          <h1 className="hero-title text-[34px] md:text-[40px] mt-1">
             {passage.year} 年 · 英语一 · Text {passage.textNo}
           </h1>
         </div>
