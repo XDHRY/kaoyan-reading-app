@@ -29,7 +29,7 @@ const MORE_NAV: NavItem[] = [
 
 /** 移动端底栏五席：最高频去处 */
 const MOBILE_TABS = [
-  { to: "/", label: "首页", glyph: "⌂", end: true },
+  { to: "/", label: "首页", glyph: "首", end: true },
   { to: "/library", label: "真题", glyph: "卷", end: false },
   { to: "/wrong", label: "错题", glyph: "改", end: false },
   { to: "/insight", label: "顿悟", glyph: "悟", end: false },
@@ -151,7 +151,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <header className={`site-header fixed top-0 inset-x-0 z-50 ${isHome && !scrolled ? "over-cinema" : "on-paper"} ${scrolled ? "is-scrolled" : ""}`}>
         <div className="max-w-[1600px] mx-auto px-4 md:px-8 h-[72px] flex items-center gap-3 md:gap-6">
           <Link to="/" className="flex items-center gap-3 shrink-0">
-            <Seal size={40} seed="brand" text="考研阅读" center="阅" />
+            <img src="/art/seal-gongfu-640w.webp" alt="" width={40} height={40} className="brand-seal-img" />
             <div className="leading-tight block">
               <div className="brand-brush text-[22px] sm:text-[27px]">纸上功夫</div>
               <div className="meta-label mt-1 hidden sm:block">考研传统阅读 · PAPER & INK</div>
@@ -249,7 +249,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* 移动端底部 TabBar（核心五席 + 更多抽屉） */}
+      {/* 移动端底部 TabBar（核心五席 + 更多抽屉）：当前席钤一枚朱砂小印 */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[var(--paper)]/97 backdrop-blur-sm border-t-2 border-[var(--ink)] safe-bottom">
         <div className="grid grid-cols-6 text-center">
           {MOBILE_TABS.map((t) => (
@@ -258,11 +258,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
               to={t.to}
               end={t.end}
               className={({ isActive }) =>
-                `py-2 text-[11px] leading-tight ${isActive ? "text-[var(--vermilion)] font-bold" : "text-[var(--ink-3)]"}`
+                `mob-tab py-2 text-[11px] leading-tight ${isActive ? "is-active" : ""}`
               }
             >
-              <span className="block text-[16px]">{t.glyph}</span>
-              {t.label}
+              {({ isActive }) => (
+                <>
+                  <span className={`tab-seal ${isActive ? "is-stamped" : ""}`} aria-hidden="true">{t.glyph}</span>
+                  {t.label}
+                </>
+              )}
             </NavLink>
           ))}
           <button

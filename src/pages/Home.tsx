@@ -11,13 +11,26 @@ import { SOP_STEPS } from "@contracts/types";
 
 const CN_NUM = ["壹", "贰", "叁", "肆", "伍", "陆"];
 const GATES = [
-  { to: "/library", title: "真题藏卷", en: "THE ARCHIVE", desc: "循年而入，逐篇精读", glyph: "藏" },
-  { to: "/wrong", title: "错题重修", en: "REVISION", desc: "旧错不复，疑义再析", glyph: "省" },
-  { to: "/vocab", title: "拾词成章", en: "VOCABULARY", desc: "一词一卡，温故知新", glyph: "词" },
-  { to: "/insight", title: "顿悟小室", en: "INSIGHTS", desc: "记下豁然贯通的一刻", glyph: "悟" },
-  { to: "/essay", title: "作文工坊", en: "COMPOSITION", desc: "从句到篇，亲手立言", glyph: "文" },
-  { to: "/generate", title: "AI 拟题", en: "GENERATION", desc: "以新篇检验旧方法", glyph: "拟" },
+  { to: "/library", title: "真题藏卷", en: "THE ARCHIVE", desc: "循年而入，逐篇精读", glyph: "藏", art: "gate-library" },
+  { to: "/wrong", title: "错题重修", en: "REVISION", desc: "旧错不复，疑义再析", glyph: "省", art: "gate-wrong" },
+  { to: "/vocab", title: "拾词成章", en: "VOCABULARY", desc: "一词一卡，温故知新", glyph: "词", art: "gate-vocab" },
+  { to: "/insight", title: "顿悟小室", en: "INSIGHTS", desc: "记下豁然贯通的一刻", glyph: "悟", art: "gate-insight" },
+  { to: "/essay", title: "作文工坊", en: "COMPOSITION", desc: "从句到篇，亲手立言", glyph: "文", art: "gate-essay" },
+  { to: "/generate", title: "AI 拟题", en: "GENERATION", desc: "以新篇检验旧方法", glyph: "拟", art: "gate-generate" },
 ];
+
+/** 章首图：每卷起笔先见一景，上下羽化入纸/入夜，移动端自动降档 */
+function ChapterArt({ name, caption, en, dark = false }: { name: string; caption: string; en: string; dark?: boolean }) {
+  return (
+    <Reveal className={`chapter-art ${dark ? "is-dark" : ""}`}>
+      <picture>
+        <source media="(max-width: 767px)" srcSet={`/art/${name}-640w.webp`} />
+        <img src={`/art/${name}-1600w.webp`} srcSet={`/art/${name}-1024w.webp 1024w, /art/${name}-1600w.webp 1600w`} sizes="100vw" alt="" loading="lazy" decoding="async" />
+      </picture>
+      <span className="chapter-art-caption"><b>{caption}</b><i>{en}</i></span>
+    </Reveal>
+  );
+}
 
 function LedgerStat({ label, value, suffix, accent = false }: { label: string; value?: number; suffix?: string; accent?: boolean }) {
   return (
@@ -110,6 +123,7 @@ export default function Home() {
       </section>
 
       <section id="prologue" className="prologue-section">
+        <ChapterArt name="chapter-mountain" caption="卷一 · 见山" en="BEHOLD THE MOUNTAIN" />
         <div className="wide-container">
           {announcement && (
             <Link to="/tickets?tab=notices" className="prologue-notice">
@@ -138,7 +152,7 @@ export default function Home() {
       </section>
 
       <section className="method-cinema" aria-labelledby="method-title">
-        <div className="method-mountain" aria-hidden="true" />
+        <div className="method-art" aria-hidden="true" />
         <div className="wide-container method-layout">
           <div className="method-intro">
             <div className="chapter-kicker light">卷二 · 入法</div>
@@ -168,7 +182,8 @@ export default function Home() {
       </section>
 
       <section className="gates-section" aria-labelledby="gates-title">
-        <div className="wide-container">
+        <ChapterArt name="chapter-journey" caption="卷三 · 修行" en="THE LONG JOURNEY" />
+        <div className="wide-container gates-body">
           <div className="gates-heading">
             <Reveal>
               <div className="chapter-kicker">卷三 · 修行</div>
@@ -187,7 +202,7 @@ export default function Home() {
           <div className="gate-list">
             {GATES.map((gate, i) => (
               <Reveal key={gate.to} delay={Math.min(i * 0.055, 0.25)}>
-                <Link to={gate.to} className="study-gate">
+                <Link to={gate.to} className="study-gate" style={{ "--gate-art": `url(/art/${gate.art}-640w.webp)` } as React.CSSProperties}>
                   <span className="gate-number">{String(i + 1).padStart(2, "0")}</span>
                   <span className="gate-glyph" aria-hidden="true">{gate.glyph}</span>
                   <span className="gate-title"><small>{gate.en}</small><strong>{gate.title}</strong></span>
@@ -201,8 +216,8 @@ export default function Home() {
       </section>
 
       <section className="home-finale">
-        <div className="finale-sun" aria-hidden="true" />
         <Reveal className="finale-content">
+          <img className="finale-seal-img" src="/art/seal-gongfu-640w.webp" alt="纸上功夫·朱砂印" width="92" height="92" loading="lazy" decoding="async" />
           <span>操千曲而后晓声，观千剑而后识器</span>
           <h2>下一笔，落在真题里。</h2>
           <Link to={startPassage ? `/practice/${startPassage.id}` : "/library"} className="finale-link">现在开卷 <i>→</i></Link>

@@ -86,6 +86,11 @@
 
 /* 卷一：信息不是卡片，是一页有留白的账簿 */
 .prologue-section { position: relative; background: var(--paper); padding: 0 0 130px; }
+.prologue-section::before { content: ""; position: absolute; inset: 0; background: url('/art/paper-texture-640w.webp') 0 0/640px repeat; opacity: .17; pointer-events: none; }
+.prologue-section > * { position: relative; }
+.gates-section { background: var(--paper); padding: 140px 0 155px; position: relative; }
+.gates-section::before { content: ""; position: absolute; inset: 0; background: url('/art/paper-texture-640w.webp') 0 0/640px repeat; opacity: .15; pointer-events: none; }
+.gates-section > * { position: relative; }
 .prologue-notice { min-height: 64px; display: grid; grid-template-columns: 130px 1fr auto; align-items: center; gap: 20px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .prologue-notice > span { color: var(--vermilion); font-weight: 700; letter-spacing: .18em; }
 .prologue-notice p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
@@ -114,10 +119,24 @@
 .ledger-foot i { flex: 1; height: 1px; background: var(--line); }
 .ledger-foot span:last-child { font-family: var(--font-zh); font-size: 10px; }
 
+/* 章首图：墨坊真迹横卷，上下羽化入纸，缓缓吐纳 */
+.chapter-art { position: relative; width: var(--wide); margin-inline: auto; height: clamp(300px, 54vh, 560px); overflow: hidden; }
+.chapter-art picture, .chapter-art img { display: block; width: 100%; height: 100%; }
+.chapter-art img { object-fit: cover; object-position: center 40%; transform: scale(1.05); transition: transform 2.2s var(--ease-ink); }
+.chapter-art:hover img { transform: scale(1.0); }
+.chapter-art::before, .chapter-art::after { content: ""; position: absolute; left: 0; right: 0; height: 24%; z-index: 1; pointer-events: none; }
+.chapter-art::before { top: 0; background: linear-gradient(var(--paper), transparent); }
+.chapter-art::after { bottom: 0; background: linear-gradient(transparent, var(--paper)); }
+.chapter-art.is-dark::before { background: linear-gradient(var(--night), transparent); }
+.chapter-art.is-dark::after { background: linear-gradient(transparent, var(--night)); }
+.chapter-art-caption { position: absolute; left: 30px; bottom: 24%; z-index: 2; display: flex; flex-direction: column; gap: 7px; align-items: flex-start; }
+.chapter-art-caption b { font: 400 15px var(--font-zh); letter-spacing: .3em; color: var(--paper); background: rgba(16,18,20,.72); padding: 6px 12px 6px 14px; border-left: 3px solid var(--cinnabar); }
+.chapter-art-caption i { font: 8px var(--font-mono); letter-spacing: .32em; color: rgba(242,234,219,.6); padding-left: 15px; }
+
 /* 卷二：暗场章节目录。焦点移动时，左侧汉字与笔路同步换章 */
 .method-cinema { position: relative; overflow: hidden; background: var(--night); color: var(--ivory); padding: 140px 0 150px; isolation: isolate; }
 .method-cinema::before { content: ""; position: absolute; inset: 0; z-index: -2; background: radial-gradient(ellipse at 15% 45%, rgba(210,177,116,.11), transparent 38%), linear-gradient(115deg, #080a0c, #111518 65%, #090b0c); }
-.method-mountain { position: absolute; inset: auto 0 0; height: 48%; z-index: -1; opacity: .2; background: linear-gradient(150deg, transparent 48%, rgba(210,177,116,.16) 48.2%, transparent 48.6%) 0 0/43% 100%, linear-gradient(30deg, transparent 49%, rgba(210,177,116,.1) 49.2%, transparent 49.6%) 100% 0/55% 100%; clip-path: polygon(0 70%,8% 47%,16% 60%,29% 15%,39% 60%,51% 29%,62% 64%,74% 22%,85% 58%,94% 35%,100% 50%,100% 100%,0 100%); }
+.method-art { position: absolute; inset: auto 0 0; height: 72%; z-index: -1; opacity: .3; background: url('/art/chapter-method-1024w.webp') center bottom/cover no-repeat; -webkit-mask-image: linear-gradient(transparent, #000 38%); mask-image: linear-gradient(transparent, #000 38%); }
 .method-layout { display: grid; grid-template-columns: .85fr 1.15fr; gap: 9vw; }
 .method-intro { position: sticky; top: 140px; align-self: start; min-height: 580px; }
 .method-intro h2 { margin-top: 24px; font: 400 clamp(54px,5vw,84px)/1.18 var(--font-brush); letter-spacing: .05em; }
@@ -141,7 +160,6 @@
 .method-step.is-active .step-arrow { transform: rotate(45deg); }
 
 /* 卷三：六处入口像装裱目录，不再复制六张卡片 */
-.gates-section { background: var(--paper); padding: 140px 0 155px; }
 .gates-heading { display: grid; grid-template-columns: 1fr 1fr; gap: 10vw; align-items: end; margin-bottom: 85px; }
 .continue-scroll { justify-self: end; width: min(100%,470px); border-left: 1px solid var(--line); padding-left: 42px; position: relative; }
 .continue-scroll::before { content: ""; position: absolute; left: -3px; top: 0; width: 5px; height: 36px; background: var(--vermilion); }
@@ -154,6 +172,8 @@
 .study-gate { min-height: 116px; display: grid; grid-template-columns: 60px 82px 1fr 1fr 30px; gap: 24px; align-items: center; border-bottom: 1px solid var(--line); position: relative; overflow: hidden; }
 .study-gate::before { content: ""; position: absolute; inset: 0; background: var(--paper-deep); transform: translateX(-101%); transition: transform .65s var(--ease-ink); }
 .study-gate:hover::before { transform: translateX(0); }
+.study-gate::after { content: ""; position: absolute; right: 9%; top: 50%; width: 168px; height: 108px; background: var(--gate-art) center/cover no-repeat; border: 5px solid var(--paper); outline: 1px solid var(--line); box-shadow: 6px 8px 0 rgba(16,16,16,.14), 0 14px 34px rgba(16,16,16,.22); transform: translateY(-50%) rotate(3deg) scale(.72); opacity: 0; transition: opacity .5s var(--ease-ink), transform .6s var(--ease-ink); pointer-events: none; }
+.study-gate:hover::after { opacity: 1; transform: translateY(-50%) rotate(-1.5deg) scale(1); }
 .study-gate > span { position: relative; }
 .gate-number { font: 10px var(--font-mono); color: var(--ink-3); }
 .gate-glyph { width: 56px; height: 56px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; font: 400 28px var(--font-brush); transition: border-radius .55s var(--ease-ink), transform .55s var(--ease-ink), color .4s, border-color .4s; }
@@ -164,11 +184,9 @@
 .gate-desc { font-size: 13px; letter-spacing: .08em; color: var(--ink-3); }
 .gate-arrow { font-size: 21px; color: var(--ink-3); transition: transform .45s var(--ease-ink), color .3s; }
 .study-gate:hover .gate-arrow { transform: rotate(45deg); color: var(--vermilion); }
-.home-finale { min-height: 68svh; display: grid; place-items: center; position: relative; overflow: hidden; background: #0b0d0f; color: var(--ivory); text-align: center; }
-.home-finale::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 80%, rgba(210,177,116,.14), transparent 48%); }
-.finale-sun { position: absolute; left: 50%; top: 15%; width: 180px; height: 180px; transform: translateX(-50%); border-radius: 50%; border: 1px solid rgba(210,177,116,.18); box-shadow: 0 0 90px rgba(210,177,116,.07); }
-.finale-sun::before, .finale-sun::after { content: ""; position: absolute; inset: -45px; border: 1px solid rgba(210,177,116,.08); border-radius: 50%; }
-.finale-sun::after { inset: -100px; }
+.home-finale { min-height: 78svh; display: grid; place-items: center; position: relative; overflow: hidden; background: #0b0d0f url('/art/finale-sunset-1600w.webp') center 32%/cover no-repeat; color: var(--ivory); text-align: center; isolation: isolate; }
+.home-finale::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgba(9,11,13,.82) 0%, rgba(9,11,13,.3) 34%, rgba(9,11,13,.3) 58%, rgba(9,11,13,.9) 100%), radial-gradient(ellipse at 50% 78%, rgba(210,177,116,.12), transparent 46%); }
+.finale-seal-img { width: 92px; height: 92px; margin: 0 auto 26px; border-radius: 6px; transform: rotate(-4deg); box-shadow: 0 10px 34px rgba(0,0,0,.5); animation: seal-stamp .7s var(--ease-ink) both; }
 .finale-content { position: relative; padding: 70px 20px; }
 .finale-content > span { color: var(--gold); font-size: 12px; letter-spacing: .38em; }
 .finale-content h2 { margin-top: 30px; font: 400 clamp(48px,6vw,92px) var(--font-brush); letter-spacing: .06em; }
@@ -189,6 +207,7 @@
 .unroll-nav-button i { font-style: normal; font-size: 13px; }
 .full-scroll-menu { position: fixed; inset: 0; z-index: 120; background: #0a0c0e; color: var(--ivory); padding: 28px 4vw 22px; display: flex; flex-direction: column; animation: menu-unroll .65s var(--ease-ink) both; }
 .full-scroll-menu::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 12% 50%, rgba(210,177,116,.09), transparent 30%); }
+.full-scroll-menu::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: url('/art/m-cloud-peaks.webp') center 20%/cover no-repeat; opacity: .13; }
 .full-menu-head, .full-menu-foot { position: relative; display: flex; justify-content: space-between; align-items: center; font-size: 11px; letter-spacing: .22em; color: var(--gold); }
 .full-menu-head { border-bottom: 1px solid rgba(210,177,116,.25); padding-bottom: 22px; }
 .full-menu-head button { font-size: 12px; letter-spacing: .15em; padding: 8px; }
@@ -216,6 +235,14 @@
 @keyframes prelude-breathe { from { opacity: 0; transform: scale(.75) rotate(-8deg); } to { opacity: 1; transform: scale(1) rotate(0); } }
 @keyframes menu-unroll { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
 @keyframes route-wipe { 0% { transform: scaleY(1); } 100% { transform: scaleY(0); visibility: hidden; } }
+@keyframes seal-stamp { 0% { transform: scale(1.7) rotate(7deg); opacity: 0; } 55% { transform: scale(.9) rotate(-6deg); opacity: 1; } 100% { transform: scale(1) rotate(-4deg); opacity: 1; } }
+
+/* 移动端 TabBar：当前席钤朱砂小印 */
+.brand-seal-img { width: 40px; height: 40px; border-radius: 5px; transform: rotate(-3deg); box-shadow: 0 3px 10px rgba(0,0,0,.28); }
+.mob-tab { color: var(--ink-3); }
+.mob-tab.is-active { color: var(--vermilion); font-weight: 700; }
+.tab-seal { display: grid; place-items: center; width: 36px; height: 30px; margin: 0 auto 2px; font-size: 16px; line-height: 1; border-radius: 5px; transition: background .3s, color .3s, transform .3s; }
+.tab-seal.is-stamped { background: var(--vermilion); color: var(--paper); box-shadow: 0 2px 8px rgba(180,59,44,.45); animation: seal-stamp .45s var(--ease-ink) both; }
 
 @media (max-width: 1100px) {
   :root { --wide: min(calc(100% - 56px), 1200px); }
@@ -233,6 +260,7 @@
   .site-header > div { height: 64px; }
   .cinema-scroll { height: 125svh; }
   .cinema-sticky { min-height: 620px; }
+  .cinematic-landscape { background: #101214 url('/art/m-hero-river-640w.webp') center 22%/cover no-repeat; }
   .cinematic-landscape canvas { object-position: 61% center; }
   .cinema-shade { background: linear-gradient(180deg, rgba(6,8,9,.72), rgba(6,8,9,.25) 40%, rgba(6,8,9,.83) 82%), linear-gradient(90deg, rgba(6,8,9,.83), rgba(6,8,9,.14)); }
   .cinema-content { padding-top: 116px; padding-bottom: 95px; }
@@ -255,6 +283,12 @@
   .prelude-title { font-size: 65px; }
   .prelude-kicker { font-size: 8px; }
   .prologue-section { padding-bottom: 85px; }
+  .chapter-art { height: clamp(220px, 34vh, 320px); width: 100%; }
+  .chapter-art-caption { left: 20px; bottom: 22%; }
+  .chapter-art-caption b { font-size: 12px; padding: 5px 10px 5px 12px; letter-spacing: .22em; }
+  .study-gate::after { display: none; }
+  .method-art { height: 52%; opacity: .24; }
+  .finale-seal-img { width: 70px; height: 70px; margin-bottom: 20px; }
   .prologue-notice { grid-template-columns: 76px 1fr; gap: 10px; padding: 12px 0; }
   .prologue-notice > span { font-size: 11px; }
   .prologue-notice p { font-size: 11px; }
@@ -304,6 +338,8 @@
   .cinema-title b, .hero-reveal, .prelude-title span { animation: none !important; opacity: 1; filter: none; transform: none; }
   .route-ink-wipe { display: none; }
   .full-scroll-menu { animation: none; }
+  .chapter-art img { transition: none; transform: none; }
+  .finale-seal-img, .tab-seal.is-stamped { animation: none !important; }
 }
 
 /* ============ 学习场景 · 藏卷与精读 ============ */
@@ -314,7 +350,7 @@ html { scrollbar-width: thin; scrollbar-color: #8c7955 #101214; }
 .site-main::before { content: "纸上功夫"; position: fixed; right: 18px; bottom: 80px; writing-mode: vertical-rl; font: 400 12px var(--font-brush); letter-spacing: .4em; color: var(--ink-3); opacity: .23; pointer-events: none; }
 
 .archive-hero { min-height: 390px; margin: -32px 0 0; padding: 62px 5% 48px; position: relative; overflow: hidden; display: flex; align-items: flex-end; background: #0b0e10; color: var(--ivory); isolation: isolate; }
-.archive-hero::before { content: ""; position: absolute; inset: 0; z-index: -2; background: linear-gradient(90deg, rgba(8,10,12,.96) 15%, rgba(8,10,12,.5) 70%, rgba(8,10,12,.2)), url('/images/golden-river.webp') center 56%/cover; filter: saturate(.72); }
+.archive-hero::before { content: ""; position: absolute; inset: 0; z-index: -2; background: linear-gradient(90deg, rgba(8,10,12,.95) 12%, rgba(8,10,12,.52) 62%, rgba(8,10,12,.22)), url('/art/library-hero-1600w.webp') center 38%/cover; filter: saturate(.8); }
 .archive-hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg, #0b0e10 0%, transparent 48%); }
 .archive-hero-copy { position: relative; }
 .archive-hero-copy h1 { margin-top: 22px; font: 400 clamp(48px,4.6vw,72px)/1.2 var(--font-brush); letter-spacing: .04em; }
@@ -392,6 +428,7 @@ html { scrollbar-width: thin; scrollbar-color: #8c7955 #101214; }
   .site-header .header-login { min-height: 42px; padding-inline: 14px; }
   .site-user-trigger { min-width: 44px; min-height: 44px; justify-content: center; }
   .archive-hero { min-height: 360px; margin-top: -24px; padding: 45px 24px 35px; }
+  .archive-hero::before { background: linear-gradient(90deg, rgba(8,10,12,.94) 8%, rgba(8,10,12,.55) 60%, rgba(8,10,12,.3)), url('/art/library-hero-v-640w.webp') center 30%/cover; }
   .archive-hero-copy h1 { font-size: 43px; }
   .archive-hero-copy p { font-size: 7px; letter-spacing: .15em; }
   .archive-hero-character { right: -20px; font-size: 260px; }

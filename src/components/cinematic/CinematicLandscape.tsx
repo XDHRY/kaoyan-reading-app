@@ -93,6 +93,12 @@ export function CinematicLandscape({ className = "", onReady }: Props) {
 
     async function boot() {
       try {
+        // 移动端纵深交给竖版真迹长卷：不启动 WebGL 引擎，省 GPU 与电量，首屏即达。
+        if (window.matchMedia("(max-width: 767px)").matches) {
+          setFailed(true);
+          readyRef.current?.();
+          return;
+        }
         // 软件光栅化会让三十五层笔墨构图长时间阻塞主线程；这类环境保留高清长卷，
         // 真 GPU 才启动动态镜头。这里只识别明确的软件渲染器，不误伤普通设备。
         const gl = canvas.getContext("webgl2", {
