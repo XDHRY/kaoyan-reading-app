@@ -19,7 +19,7 @@
 | 💻 Windows（安装） | [kaoyan-5.13.0-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-setup.exe) | 约 129 MB | 带快捷方式与卸载入口；未做代码签名，SmartScreen 可能提示未知发布者 |
 | 🧪 安卓（调试） | [kaoyan-5.13.0-debug.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-debug.apk) | 约 15 MB | CI debug 包，仅供调试 / 对比，日常请装签名版 |
 
-> ✅ **v5.13.0 已转为 Latest 稳定版**，Android 签名与 v5.12.6 一致，可直接覆盖升级。
+> ✅ **v5.13.0 已转为 Latest 稳定版**，Android 签名与 v5.12.6 一致，可直接覆盖升级。下载后可用 [SHA256SUMS.txt](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/SHA256SUMS.txt) 校验完整性。
 >
 > ⚠️ **v5.12.5 及更早版本使用旧签名证书，不能覆盖安装 v5.13.0。** 升级前请先在「个人中心 → 导出数据」备份，卸载旧版后再安装新 APK，安装完成后导入备份。
 >

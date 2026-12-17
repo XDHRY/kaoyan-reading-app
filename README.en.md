@@ -18,7 +18,7 @@
 | 💻 Windows installer | [kaoyan-5.13.0-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-setup.exe) | ~129 MB | Shortcuts and uninstaller; unsigned, SmartScreen may warn |
 | 🧪 Android (debug) | [kaoyan-5.13.0-debug.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-debug.apk) | ~15 MB | CI debug build for comparison only; use the signed APK for daily use |
 
-> ✅ **v5.13.0 is now Latest.** Its Android signature matches v5.12.6, so it can be installed as an upgrade.
+> ✅ **v5.13.0 is now Latest.** Its Android signature matches v5.12.6, so it can be installed as an upgrade. Verify downloads with [SHA256SUMS.txt](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/SHA256SUMS.txt).
 >
 > ⚠️ **v5.12.5 and older use an old signing key and cannot be upgraded in place.** Export your data first, uninstall the old build, install the new APK, then import the backup.
 >
