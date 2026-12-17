@@ -1,8 +1,6 @@
 # Postgraduate Reading Assistant (纸上功夫 / Paper Kung Fu)
 
-> Chinese version: [README.md](README.md)
-
-A full-stack app that helps Chinese postgraduate entrance-exam (考研) candidates practice **traditional English reading comprehension** with the "SOP six-step method": official-answer-first grading, a five-stage analysis pipeline, a mistake-tracking loop, AI-generated passages, and an essay workshop. Ink-wash classical UI, single-process one-command deployment.
+> An ink-wash styled app for the Chinese postgraduate entrance exam (考研) **English I traditional reading**: **68 real passages / 340 questions from 2010–2026**, fully usable offline on phone or desktop. **Official-answer-first grading**, the **SOP six-step study method**, a **five-stage AI analysis pipeline**, mistake loop, vocabulary book and essay workshop.
 
 <div align="center">
 
@@ -11,203 +9,150 @@ A full-stack app that helps Chinese postgraduate entrance-exam (考研) candidat
 [![Release](https://img.shields.io/github/v/release/XDHRY/kaoyan-reading-app)](https://github.com/XDHRY/kaoyan-reading-app/releases)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
+### 📱 [Download the latest release →](https://github.com/XDHRY/kaoyan-reading-app/releases/latest)
+
+| Platform | Download | Size | Notes |
+|---|---|---|---|
+| 📱 Android | [kaoyan-5.12.6-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.6/kaoyan-5.12.6-android.apk) | ~5 MB | Install and go; bundled corpus and offline DB; **no server, no network** |
+| 💻 Windows portable | [kaoyan-5.12.5-win.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) | ~119 MB | No registry writes; requires local MySQL 8 (or set `KYSOP_MYSQL_BIN`) |
+| 💻 Windows installer | [kaoyan-5.12.5-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) | ~119 MB | Shortcuts and uninstaller; Windows build remains v5.12.5 |
+
+> ⚠️ **v5.12.6 uses a new Android signing key and cannot be installed over v5.12.5.** Export your data first, uninstall the old build, install the new APK, then import the backup.
+>
+> No iPhone/iPad client yet; iOS users can self-host the web build. The latest file is always on [Releases / latest](https://github.com/XDHRY/kaoyan-reading-app/releases/latest).
+
 </div>
 
-- Version: v5.12.6 (see [CHANGELOG.md](CHANGELOG.md))
-- Stack: React 19 + Vite + Tailwind (frontend) · Hono + tRPC 11 + Drizzle ORM + MySQL/TiDB (backend)
-- Upgrade note: v5.12.6 uses a new Android signing key. It cannot be installed over v5.12.5; export data in the app, uninstall the old build, install the new APK, then import the backup.
-- Delivery: Full-stack web service · Offline Android APK · Windows desktop (Electron)
+## What you get
 
-> Note: the in-depth docs under `docs/` are written in Chinese. English coverage here focuses on the README level; translate-on-demand is welcome via issues/PRs.
+| Capability | Value | Best for |
+|---|---|---|
+| **Offline corpus** | 2010–2026 English I, 68 passages / 340 questions; the APK bundles a SQLite database | Commuting, library, unstable networks |
+| **Official-answer-first grading** | Official answers are the single grading authority; AI answers are used only when an official answer is missing and are clearly labelled | Anyone who needs verifiable scores |
+| **SOP six-step + five-stage AI pipeline** | Study method: mark paragraphs → read questions → locate → set scope → compare options → fallback. AI analysis runs as five stages (structure → question → locate → solve → cross-check) with pause/resume/retry | Learners who want a repeatable method |
+| **In-place sentence breakdown** | Tap a sentence to expand its skeleton and meaning clusters without leaving the passage | Readers who lose the thread on long sentences |
+| **Mistake loop** | Wrong answers are collected automatically; six mistake categories + AI diagnosis + redo + mark-as-mastered | People who repeat the same mistake type |
+| **Essay workshop** | Guided relay / one-shot modes, paragraph-by-paragraph revision, personal material library | Writers who want iterative feedback |
+| **Vocabulary book + mind maps** | Tap-to-save words, definitions, familiarity levels, word images, optional passage/vocabulary maps | Building vocabulary while reading |
+| **AI passages + CLI** | Generate mock passages by topic/difficulty; the `kaoyan` CLI supports offline batch grading, pipelines and JSON output | Extra practice; automation and regression work |
 
-## Screenshots
+> AI features need an OpenAI/Anthropic-compatible channel. Without one, all local features (real exams, grading, mistakes, vocabulary, stats, guided practice) still work.
 
-| Launch · ink-wash UI | Passage reading | Essay workshop | AI generation |
-|---|---|---|---|
-| ![launch](docs/screenshots/01-launch.png) | ![reading](docs/screenshots/05-reading.png) | ![essay](docs/screenshots/10-essay.png) | ![proposition](docs/screenshots/13-ai-proposition.png) |
+## Get started in 3 minutes
 
-| Sentence decomposition | Five-stage analysis | Learning archive | Admin console |
-|---|---|---|---|
-| ![sentence](docs/screenshots/22-sentence.png) | ![analysis](docs/screenshots/23-analysis.png) | ![history](docs/screenshots/16-history.png) | ![admin](docs/screenshots/19-admin.png) |
+### Option 1: Android APK (recommended, zero dependencies)
 
-> Captured on the Android emulator (v5.12.x acceptance runs).
+1. Download [kaoyan-5.12.6-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.6/kaoyan-5.12.6-android.apk)
+2. Allow installation from this source when prompted
+3. Register with a nickname and password (local account, no phone number)
+4. Open the exam library and start practising — offline
 
-## Feature Overview
+### Option 2: Windows EXE
 
-| Module | What it does |
-|--------|--------------|
-| Real Exam Practice | Answer real exam passages one by one; graded by official answers first (AI fallback with a label when no official answer exists) |
-| Five-Stage Analysis Pipeline | Structure → Question → Locate → Solve → Cross-check; pause/resume/stop/retry-from-checkpoint throughout, 25-minute total limit + stale-task auto-detection. The UI's "six steps" refer to the solving method (SOP), not pipeline stages |
-| Long-Sentence Decomposition | Click a sentence to expand an in-place panel with "skeleton + meaning-cluster · exam-room reading" breakdown, without losing your reading position |
-| Mind-Map Images | Optional full-passage imagery map / core-vocabulary chain map (decoupled from grading) |
-| Guided Practice (跟我练) | Step-by-step participatory solving (locate first, then solve, check answers per question) |
-| Mistake Book | Six-category mistake analysis + AI diagnosis insight + practice suggestions + redo / mark-as-mastered |
-| Vocabulary Book | Tap words while reading to add them, with definitions, familiarity levels, and word images |
-| AI-Generated Passages | Generate mock passages by topic/difficulty; history kept; compose custom review papers |
-| Essay Workshop | Relay-guided / one-shot dual modes + evolve paragraph-by-paragraph per feedback + personal material library |
-| Statistics | Practice count / accuracy / last 7 days / question-type distribution, split between real exam and AI passages |
-| Channel Hub | Multi-channel multi-model binding (personal override > global binding > default fallback), route-map tracing, connectivity self-check |
-| Immersive / Dark Mode | `⛶` immersive-mode shortcut, one-click dark mode |
-| Feedback & Tickets | Site-wide feedback widget (screenshot + frontend error) → full ticket flow → announcement center |
-| Admin Console | User management, global channels, global settings, SOP terms, ticket replies, announcements |
-| Data Export | One-click full JSON backup export; import & restore supported |
+1. Download the [portable](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) or [installer](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) build
+2. Install MySQL 8 locally, or point `KYSOP_MYSQL_BIN` to `mysqld.exe`
+3. Double-click; a local browser page opens
+4. Register, then configure AI under “Settings → API Nodes” if needed
 
-Full usage guide: [docs/使用手册.md](docs/使用手册.md) (Chinese).
-
-## Three Ways to Use (pick one)
-
-**One core codebase, three delivery forms.** All three share the same features (real exams / five-stage analysis / mistakes / vocab / essays / AI generation / stats); they differ only in **runtime environment** and **data storage**:
-
-| Form | For whom | Data storage | How to start |
-|---|---|---|---|
-| **Web service** | Developers / self-hosting | External MySQL (or TiDB) | `npm run build && node dist/boot.js` |
-| **Windows desktop (EXE)** | Regular desktop users | Bundled MySQL (auto-started, zero config) | Download EXE, double-click |
-| **Android offline (APK)** | Mobile users | Bundled SQLite offline DB (no server) | Install APK, done |
-
-> **AI features**: all three forms support AI (analysis / essays / generation / images) after configuring an API channel. Public builds require you to fill in your own channel under "Settings → API Nodes", then bind roles under "Agent Model Bindings"; private builds embed the author's channels (local distribution only).
-
-### Option 1: Web service (single process, self-hosted)
+### Option 3: Self-hosted web
 
 ```bash
-# Prerequisites: Node.js ≥ 20, MySQL 8+ (UTC timezone!)
-cp .env.example .env   # fill in DATABASE_URL, APP_ID, APP_SECRET, ADMIN_PASSWORD
+# Prerequisites: Node.js ≥ 20, MySQL 8+ (started in UTC)
+cp .env.example .env    # DATABASE_URL, APP_ID, APP_SECRET, ADMIN_PASSWORD
 npm ci
-npm run build          # frontend vite build + backend esbuild → dist/boot.js
-NODE_ENV=production node dist/boot.js   # single process: static site + tRPC + bootstrap migrations
+npm run build           # frontend vite + backend esbuild → dist/boot.js
+NODE_ENV=production node dist/boot.js
 ```
 
-Open `http://localhost:3000`. First startup automatically: create tables (idempotent migrations) → seed data (SOP terms / real-exam corpus) → admin account (overridable via `ADMIN_PASSWORD`, otherwise a random password is printed once).
+Open `http://localhost:3000`. First startup creates tables (idempotent migrations), seeds content and creates the admin account. See [docs/部署指南.md](docs/部署指南.md) (Chinese).
 
-> Database & timezone details: [docs/部署指南.md](docs/部署指南.md) (Chinese).
-
-### Option 2: Windows desktop (EXE)
-
-Download `kaoyan-5.12.5-win.exe` (portable) or `kaoyan-5.12.5-setup.exe` (installer) from [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases) — the Windows build remains v5.12.5:
-
-1. Double-click — first run auto-starts the **bundled MySQL** (requires MySQL 8 installed, or point `KYSOP_MYSQL_BIN` to mysqld.exe)
-2. A local browser page opens with the same features as the web version
-3. Configure AI channels under "Settings → API Nodes", then bind roles under "Agent Model Bindings" (public build requires your own keys)
-
-### Option 3: Android offline (APK)
-
-Download `kaoyan-5.12.6-android.apk` from [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases):
-
-1. Install and use — **no server, no network needed** (bundled SQLite offline DB with the full exam corpus)
-2. All local features work; AI features need network + a configured channel ("Settings → API Nodes")
-3. Screenshot walkthrough of every feature: [docs/功能导览.md](docs/功能导览.md) (captured on the APK)
-
-## Command-line version (CLI)
-
-For cloud desktops and batch debugging, the repo ships a lightweight CLI that reuses the in-app tRPC caller and the SQLite offline DB — no web server, no MySQL:
+### Option 4: CLI on a cloud desktop
 
 ```bash
 npm ci
-npm run db:offline        # build public/offline.db (binary is not committed)
+npm run db:offline        # build public/offline.db from the content snapshot
 npm run cli -- doctor     # 68 passages / 340 questions / 16 cards / 64 clauses
-npm run cli -- practice grade 1 --answers 1=B,2=A,3=D,4=A,5=B
+npm run cli -- passage list --year 2010
 npm run cli -- practice batch --ids 1-68 --official --ephemeral
-npm run cli -- pipeline batch --ids 1-20 --no-llm --timeout 120
 npm run cli -- stats --json
-npm run cli -- pipeline run 1 --json --timeout 90
 ```
 
-![kaoyan CLI](docs/screenshots/24-cli.png)
+The CLI reuses the in-app tRPC caller and the SQLite offline DB, so grading and mistake writes match the app. `--json` is script-friendly; `--ephemeral` / `--readonly` isolate runs. Full reference: [docs/CLI 使用指南.md](docs/CLI%20使用指南.md) (Chinese).
 
-`--json` keeps stdout machine-readable (warnings/errors go to stderr); `--ephemeral` / `--readonly` isolate a run from the working DB. `npm run cli:test` runs the 22-case end-to-end suite; `npm run cli:test:llm` runs 5 LLM-path cases against a local mock model — both are wired into CI. Full reference: [docs/CLI 使用指南.md](docs/CLI 使用指南.md) (Chinese).
+## Feature map
 
-## Docs Index
+| Home · ink-wash scroll | Exam library | Reading | Guided practice |
+|---|---|---|---|
+| ![home](docs/screenshots/02-home.png) | ![library](docs/screenshots/03-exam-library.png) | ![reading](docs/screenshots/05-reading.png) | ![practice](docs/screenshots/06-practice.png) |
 
-| Document | Audience | Contents |
-|----------|----------|----------|
-| [docs/使用手册.md](docs/使用手册.md) | Users | Sign up/login → real-exam practice → five-stage analysis → mistakes/vocab/AI passages/essays/stats → settings & FAQ |
-| [docs/功能导览.md](docs/功能导览.md) | Everyone | **Screenshot walkthrough of every feature** (captured on the APK, bilingual-friendly) |
-| [docs/CLI 使用指南.md](docs/CLI 使用指南.md) | Developers / automation | **Full CLI command reference**, LLM setup, batch debugging and CI usage (Chinese) |
-| [docs/API 概览.md](docs/API 概览.md) | Developers/Integration | All tRPC endpoints (public 17 / private 105 / admin 15, 137 total) + zod boundary table + authorization & isolation |
-| [docs/架构说明.md](docs/架构说明.md) | Developers | Request flow / database / pipeline / channel hub / security design |
-| [docs/开发指南.md](docs/开发指南.md) | Developers | Environment setup, build & migration, methodology (PonyTAIL), commit conventions, version rollback |
-| [docs/测试指南.md](docs/测试指南.md) | Developers | Test suites, run commands, coverage matrix, assertion conventions, rate-limit gotchas |
-| [docs/部署指南.md](docs/部署指南.md) | Ops | Production deployment (Docker / process / timezone / env vars) |
-| [AGENTS.md](AGENTS.md) | AI/newcomers | Project conventions quick reference (redlines / layout / methodology) |
-| [CHANGELOG.md](CHANGELOG.md) | Everyone | Version history (each version maps to an acceptance record in `verifier/runs/`) |
+| Five-stage pipeline | Mistake book | Essay workshop | Vocabulary book |
+|---|---|---|---|
+| ![pipeline](docs/screenshots/07-pipeline.png) | ![mistakes](docs/screenshots/08-wrong-questions.png) | ![essay](docs/screenshots/10-essay.png) | ![vocab](docs/screenshots/11-vocab.png) |
 
-## Project Structure (follow this when extending)
+| Statistics | Learning archive | Per-question analysis | CLI |
+|---|---|---|---|
+| ![stats](docs/screenshots/12-stats.png) | ![history](docs/screenshots/16-history.png) | ![analysis](docs/screenshots/23-analysis.png) | ![cli](docs/screenshots/24-cli.png) |
+
+> Screenshots are generated from the current `main` build with the offline DB via `npm run shots` / `npm run shots:cli`. They contain no real keys, usernames or private channel URLs. See [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
+## Status and timeline
+
+| Item | Status |
+|---|---|
+| Current version | **v5.12.6** (released 2026-12-17; new Android signing key) |
+| Main line | `main`, with the visual, offline/CLI and security lines merged |
+| CI | Node 22 gates, Vitest, offline DB, CLI end-to-end, Chromium smoke, Android debug APK |
+| Next | **v5.13.0 planned** (`release/v5.13.0` will be created at release time) |
+| Branching & releases | [docs/BRANCHES.md](docs/BRANCHES.md) |
+| Changelog | [CHANGELOG.md](CHANGELOG.md) |
+| Known limitations | [docs/STATUS.md](docs/STATUS.md) |
+
+| When | Milestone |
+|---|---|
+| 2026-08-05 | v5.9: faster solving, better sentence breakdown, visual API settings |
+| 2026-08-08 | v5.10 / v5.11: GitHub delivery, timezone/build fixes, SSRF hardening, 137 boundary checks |
+| 2026-12-17 | v5.12.6: security hardening and Android signing change |
+| 2026-12 | Unified line merged into `main`: visual redesign + offline APK + CLI + security |
+| Planned | v5.13.0: next feature batch derived from tickets and mistake diagnostics |
+
+## Privacy and security
+
+- **Offline first**: the APK keeps the corpus and personal records in a local SQLite DB; a self-hosted web deployment stores data only in your MySQL. No account cloud sync, telemetry or third-party analytics.
+- **Keys stay server-side**: channel API keys live only in the DB/env and are masked in the UI. Public builds ship no author keys. Passwords are stored as scrypt salted hashes.
+- **No user data in the repo**: `db/dump.tar.gz` contains content tables only (analyses, knowledge cards, clauses, prompts, announcements) and excludes users, sessions, mistakes, essays, vocabulary and channels. `.env`, local databases and Android keystores are ignored.
+- **Channel URL protection**: base URLs must be `https://`; credential URLs, internal/loopback/link-local addresses and redirect bypasses are rejected (SSRF boundary tests).
+- **Reporting**: do not open a public issue with exploit details; follow [SECURITY.md](SECURITY.md).
+- **Full details and reproducible checks**: [docs/SECURITY-PRIVACY.md](docs/SECURITY-PRIVACY.md).
+
+## Contributing
 
 ```
-contracts/          Shared frontend/backend contracts: constants (question types / six mistake categories), types, errors
-db/                 schema.ts (all table definitions) → drizzle-kit generate → migrations/ (applied idempotently)
-api/                Backend (Hono + tRPC)
-  router.ts         Master router: one *Router.ts per domain; register new modules with one line here
-  middleware.ts     publicQuery / privateQuery / adminQuery three-level guards
-  context.ts        Request context (session → user)
-  lib/              Cross-cutting: bootstrap (migrations + seed), rate (rate limiting), auth, http, pipelineRunner
-  llm/client.ts     Channel hub: picks model per binding; keys live server-side only (DB/env)
-src/                Frontend
-  pages/            One page per file; routes registered in App.tsx
-  components/ink/   Design system: decor (BrushTitle/PaperCard/InkDivider), Seal — new pages must use only this
-  components/        Layout & feature components (FeedbackFab site-wide feedback, ProfileGate, OnboardingTour…)
-  components/analysis/  Analysis view family (five-part analysis / structure diagram / diff analysis / RetroCard)
-  hooks/            useUser/useToast/useSound/useShortcuts…
-  lib/              errorLog (global error capture → attaches to tickets), safeStorage, analysisTypes
-public/art|sounds   AI-generated ink-wash assets & sound effects
-verifier/           Acceptance criteria (v1…vN/CRITERIA.md) + run records (runs/); append-only, never overwrite
-docs/               This documentation system
+contracts/          Shared contracts: constants (question/mistake types), types, errors
+db/                 schema.ts → drizzle-kit generate → migrations/ (idempotent at startup)
+api/                Hono + tRPC backend (router.ts, middleware.ts, lib/, llm/client.ts)
+src/                React frontend (pages/, components/ink/, components/analysis/)
+cli/                Lightweight CLI over the offline caller + SQLite
+scripts/            Offline DB build, screenshots, CLI tests and coverage gate
+verifier/           Acceptance criteria and run records (append-only)
+docs/               Usage, deployment, architecture, testing, branches, security, screenshots
 ```
-
-## Standard Steps to Add a New Module (six steps)
-
-1. Add tables to `db/schema.ts` → `npx drizzle-kit generate --name xxx` (applied idempotently at startup; old deployments self-heal)
-2. Write `api/xxxRouter.ts` with the three-level guards; register one line in `router.ts`; shared cross-cutting code goes in `api/lib/`
-3. Build `src/pages/XxxPage.tsx` with the `components/ink` design system; wire routes/navigation in `App.tsx` + `Layout.tsx`
-4. Put contracts (enums/constants) in `contracts/`, shared by frontend & backend — no hardcoding on either side
-5. Append assertions to the test suite (see [docs/测试指南.md](docs/测试指南.md)); done only when all green
-6. Write acceptance criteria in `verifier/vN/CRITERIA.md`; record this round's result in `runs/`
-
-## Design Redlines (consensus across iterations)
-
-- **Add-only, never rewrite**: new features reuse existing carriers (e.g., custom papers reuse `generatedSets`); never touch existing grading paths
-- The single grading authority is the official answer (`officialOf`); AI answers are downgraded reference only
-- Keys are stored server-side only (DB/env); frontend only ever sees masked values; passwords stored as scrypt salted hashes; channel baseUrls forced https and block internal networks (SSRF — 22 variants verified)
-- Three-level auth guards: anything writing to the DB or using compute is `private`; userId comes from session (IDOR protection)
-- Real-exam corpus is for personal study only, not for public redistribution; `.env` is never packaged
-- Task lifecycle: stale-task sweep + heartbeat + 25-minute total limit + checkpoint resume
-- Classical-style contract: 7 CSS variables, `rounded-[2px]`, no icon library, Seal/BrushTitle/meta-label micro-copy
-- **Methodology**: PonyTAIL lazy ladder (YAGNI → reuse → stdlib → minimal code), see [docs/开发指南.md](docs/开发指南.md)
-
-## Testing
-
-Suite scripts are committed (`verifier/v1/`) and run against a local service on port 3000; boundary suites do not trigger real LLM calls and can be run in full anytime:
 
 ```bash
-cd verifier/v1
-PYTHONUTF8=1 PYTHONIOENCODING=utf-8 python test_v5_api.py       # core API regression, 76 items
-PYTHONUTF8=1 PYTHONIOENCODING=utf-8 python test_boundary_v6.py  # boundary sprint, 137 items (auth matrix/zod/SSRF/concurrency/isolation)
-PYTHONUTF8=1 PYTHONIOENCODING=utf-8 python verify_extra.py      # supplementary acceptance, 40 items
+npm run check        # tsc -b
+npm run lint         # eslint
+npm test             # Vitest
+npm run build        # frontend + backend bundle
+npm run db:offline   # content snapshot → public/offline.db
+npm run cli:test     # 137/137 endpoint coverage + end-to-end assertions
+npm run shots        # regenerate docs/screenshots/
+npm run shots:cli    # regenerate the CLI screenshot
 ```
 
-Gates: `npm run check` (tsc) + `npm run lint` (eslint) + `npm run build` — all three must pass. LLM-dependent cases need real channel keys configured first; frontend smoke (`smoke_v5.py`) needs Playwright. Full details: [docs/测试指南.md](docs/测试指南.md); historical acceptance records in `verifier/runs/`.
+Documentation index: [docs/README.md](docs/README.md). Most in-depth docs are written in Chinese; README-level English coverage is provided here.
 
-## Content Snapshot (Sanitized)
+## Data and copyright
 
-`db/dump.tar.gz` contains **content tables only** — passage analyses, knowledge cards, method clauses, prompts and announcements. It contains **no users, sessions, credentials, personal records, channel URLs or API keys** (~0.6 MB). It powers offline builds and local demos; it is not a full backup of a live deployment.
-
-```bash
-cp .env.example .env           # fill DATABASE_URL (empty DB)
-npm ci && npm run build
-NODE_ENV=production node dist/boot.js   # first start auto-creates tables (idempotent; Ctrl+C after service is up is fine)
-tar -xzf db/dump.tar.gz                 # extracts db/dump_parts/ shards
-node scripts_restore_dump.mjs           # imports content data (append mode; run against an empty DB)
-```
-
-To back up your own deployment, use "Profile → Export data" or `node scripts_export_dump.mjs`, and **never commit the output**.
-
-## Versions & Rollback
-
-- Version history: CHANGELOG.md; each version maps to an acceptance record in `verifier/runs/`.
-- Rollback: `git checkout v5.10.0` (or any commit SHA), see [docs/开发指南.md](docs/开发指南.md) §6.
-
-## Data & Copyright Notice
-
-- **Exam corpus**: the real-exam passages and question bank in this repo are **for personal study/research only**. Any commercial use or redistribution is prohibited; copyright of the exam materials belongs to their original owners.
+- **Exam corpus**: the real-exam passages and question bank in this repo are **for personal study/research only**. Commercial use and redistribution are prohibited; copyright belongs to the original owners.
 - **Content snapshot** (`db/dump.tar.gz`): sanitized content only — **no users, sessions, passwords, personal records or channel keys**.
-- **Channel keys**: API keys are never shipped with the code, images, or standard APK builds; configure your own under "Settings → Channel Management" after deployment.
-- Code is licensed under [LICENSE](LICENSE) (MIT); **data & corpus are NOT covered by the code license** and are subject to the terms above.
+- **Channel keys**: API keys are never shipped with the code, images or standard APK builds. Configure your own under “Settings → API Nodes”.
+- Code is licensed under [LICENSE](LICENSE) (MIT); **data and corpus are not covered by the code license** and remain subject to the terms above.
