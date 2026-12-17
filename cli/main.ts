@@ -16,6 +16,7 @@ import {
   maskKey,
   paths,
   resetWorkDb,
+  configPath,
   type CliContext,
   type LlmConfig,
 } from "./context";
@@ -33,7 +34,7 @@ import {
   color,
   truncate,
 } from "./output";
-import { Q_TYPES, ERROR_TYPES } from "../contracts/constants";
+import { Q_TYPES, ERROR_TYPES, BINDING_ROLES } from "../contracts/constants";
 
 type Flags = ParsedArgs["flags"];
 
@@ -106,6 +107,114 @@ function jsonFlag(flags: Flags, name: string): unknown {
 
 function readJsonFile(file: string): unknown {
   return JSON.parse(fs.readFileSync(path.resolve(file), "utf8"));
+}
+
+/** 读取 JSON 参数：支持文件路径或 `@内联JSON`；required=false 时缺省返回 undefined。 */
+function readJsonArg(flags: Flags, name: string, required: boolean): unknown {
+  const raw = flagStr(flags, name);
+  if (raw === undefined) {
+    if (required) throw new Error(`缺少 --${name}：可传 JSON 文件路径，或 @内联JSON（如 @[{"qNo":1}]）`);
+    return undefined;
+  }
+  if (raw === "") throw new Error(`--${name} 不能为空`);
+  if (raw.startsWith("@")) {
+    try {
+      return JSON.parse(raw.slice(1));
+    } catch (error) {
+      throw new Error(`--${name} 内联 JSON 解析失败：${errText(error)}`);
+    }
+  }
+  const file = path.resolve(raw);
+  if (!fs.existsSync(file)) throw new Error(`--${name} 文件不存在：${file}`);
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`--${name} 不是合法 JSON：${errText(error)}`);
+  }
+}
+
+/** 读取数组参数：兼容裸数组与 {items|questionAnalysis|locateResult|locate} 包装。 */
+function readItemsArg(flags: Flags, name: string, required: boolean): Record<string, unknown>[] {
+  const data = readJsonArg(flags, name, required);
+  if (data === undefined) return [];
+  const wrapped = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  const list = Array.isArray(data)
+    ? data
+    : (wrapped?.items ?? wrapped?.questionAnalysis ?? wrapped?.locateResult ?? wrapped?.locate);
+  if (!Array.isArray(list)) {
+    throw new Error(`--${name} 应为数组，或包含 items / questionAnalysis / locateResult 字段的对象`);
+  }
+  return list as Record<string, unknown>[];
+}
+
+/** 读取对象参数：兼容 {structure: {...}} 包装。 */
+function readObjectArg(flags: Flags, name: string): Record<string, unknown> | undefined {
+  const data = readJsonArg(flags, name, false);
+  if (data === undefined) return undefined;
+  const wrapped = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  const obj = wrapped?.structure ?? data;
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error(`--${name} 应为 JSON 对象（结构分析结果）`);
+  }
+  return obj as Record<string, unknown>;
+}
+
+/** 解析 --kind exam|generated（缺省 exam），非法值直接报错。 */
+function parseKind(flags: Flags, fallback: "exam" | "generated" = "exam"): "exam" | "generated" {
+  const raw = flagStr(flags, "kind") ?? fallback;
+  if (raw !== "exam" && raw !== "generated") {
+    throw new Error(`--kind 只能是 exam 或 generated；收到：${raw}`);
+  }
+  return raw;
+}
+
+/** 逗号/范围列表 → 去重升序 id（用于 insight batch 等）。 */
+function parseIdList(spec: string, max: number): number[] {
+  const ids = new Set<number>();
+  for (const part of spec.split(",")) {
+    const m = part.trim().match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) throw new Error(`--ids 格式不对：${part}（示例 1,2,3 或 1-10）`);
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) ids.add(i);
+  }
+  const list = [...ids].sort((a, b) => a - b);
+  if (list.length === 0) throw new Error("--ids 为空");
+  if (list.length > max) throw new Error(`--ids 最多 ${max} 个（收到 ${list.length} 个）`);
+  return list;
+}
+
+/** 把 A,B,C / 1=A,2=B 解析为 {题目id: 答案}（agent.solve 的 userAnswers 口径）。 */
+function parseUserAnswersById(raw: string, questions: QuestionRow[]): Record<string, string> {
+  const parts = raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) throw new Error("--answers 为空");
+  const out: Record<string, string> = {};
+  const hasPairs = parts.some((p) => p.includes("=") || p.includes(":"));
+  if (!hasPairs) {
+    if (parts.length > questions.length) {
+      throw new Error(`--answers 给了 ${parts.length} 个答案，但本篇章只有 ${questions.length} 题`);
+    }
+    parts.forEach((value, i) => {
+      const letter = value.toUpperCase();
+      if (!/^[A-D]$/.test(letter)) throw new Error(`第 ${i + 1} 个答案不是 A-D：${value}`);
+      const q = questions[i];
+      if (q) out[String(q.id)] = letter;
+    });
+    return out;
+  }
+  for (const part of parts) {
+    const m = part.match(/^([^=:]+)[=:]([A-Da-d])$/);
+    if (!m) throw new Error(`答案对格式应为 题号=A 或 题目ID=A，例如 1=B；收到：${part}`);
+    const key = m[1].trim();
+    const letter = m[2].toUpperCase();
+    if (!/^\d+$/.test(key)) throw new Error(`找不到题号/题目 ID：${key}`);
+    const q = questions.find((x) => x.qNo === Number(key)) ?? questions.find((x) => x.id === Number(key));
+    out[String(q?.id ?? Number(key))] = letter;
+  }
+  return out;
 }
 
 function fmtDate(value: unknown): string {
@@ -217,22 +326,24 @@ ${color.dim("核心命令")}
   db stats|verify|path|reset    离线库统计、校验、路径、重置
   passage list|show|search      真题库（68 篇 / 340 题）
   knowledge list|show           方法论知识卡
-  method clauses|parse-sentence 方法条款 / 长难句拆解
+  method clauses|parse-sentence|assoc-image  方法条款 / 长难句拆解 / 联想图
+  agent structure|questions|locate|solve|analyses|records  解析 Agent（结构/审题/定位/解题/历史）
   practice grade|history|batch|reveal|diff  判分 / 批量 / 答案 / 差异
   pipeline run|batch|status|active  五段式解析流水线
   interactive status|step|...   跟我练（逐步取参照、落库）
   wrong list|retry|unmaster     错题本
-  insight stats|recommend|...   错因诊断、备考建议、艾宾浩斯复习
+  insight stats|recommend|batch|save-analysis|problems|recommendation|list|save|remove  错因诊断 / 感悟笔记
   vocab list|lookup|set|image   生词本
   essay list|detail|save|review 作文工坊（草稿 draft-* / 素材 material-*）
   generate create|list|show|practice  AI 出题（命题 / 题集 / 判分）
   retro for|create             复盘定制卷（按错题 + 诊断定制仿真卷）
   ticket list|show|create|reply|close  工单与公告
   admin overview|users|...     管理台（用户/设置/工单/公告）
-  channel list|test|...        LLM 渠道（列表 / 连通 / 模型 / 增删改）
+  channel list|test|bindings|bind|unbind|set-bindings|resolve|self-check  LLM 渠道与角色绑定
   prompt list|show|save        提示词资产（全站 / 个人版本）
   pref get|set                 个人偏好（键值）
-  auth me|login|register|...   账号（登录 / 注册 / 找回 / 资料 / 导出 / 注销）
+  auth me|login|register|logout|...  账号（登录 / 注册 / 找回 / 资料 / 导出 / 注销）
+  user list                     用户列表（公开端点）
   stats                         学习统计（正确率/题型/年份/分源）
   export backup|import          全量备份 / 恢复
   llm setup|test|models|route   LLM 渠道配置与调试
@@ -271,6 +382,36 @@ ${color.dim("示例")}
   npm run cli -- call passage.list --json
 `);
 }
+
+/** 各顶层命令的组内帮助（`kaoyan <命令> --help` 展示）。 */
+const GROUP_HELP: Record<string, string> = {
+  doctor: `用法：kaoyan doctor [--check-llm] [--json]\n体检：版本 / 离线库计数 / SQLite 契约 / LLM 渠道。`,
+  db: `用法：kaoyan db stats|verify|path|reset\n  stats    离线库各表计数\n  verify   契约校验（68 篇 / 340 题 / 16 卡 / 64 条款）\n  path     打印种子库 / 工作库 / 配置路径\n  reset    用种子库重置工作库（--ephemeral/--readonly 下拒绝）`,
+  passage: `用法：kaoyan passage list|show|search\n  list [--year 2010]          真题列表\n  show <id|2010:1> [--questions] [--with-answers]  篇章详情\n  search <关键词>             全文 / 题干搜索`,
+  knowledge: `用法：kaoyan knowledge list|show\n  list            方法论知识卡列表\n  show <nodeId>   单卡详情（如 S1）`,
+  method: `用法：kaoyan method clauses|parse-sentence|assoc-image\n  clauses                           方法条款列表\n  parse-sentence <句> --ref <id> [--para 1] [--sent 0]   拆句（需 LLM）\n  assoc-image <refId> --kind exam|generated --type scene|vocab  联想图（需 LLM）`,
+  agent: `用法：kaoyan agent structure|questions|locate|solve|analyses|records\n  structure <篇目>                        结构分析（需 LLM）\n  questions <篇目>                        审题（需 LLM）\n  locate <篇目> --analysis <文件|@JSON>   定位（需 LLM；可 --from-questions 复用）\n  solve <篇目> --analysis <文件> --locate <文件> [--structure <文件>] [--answers A,B,C]  解题（需 LLM）\n  analyses <篇目> [--kind exam|generated] 历史解析列表\n  records <篇目>                          该篇做题记录\n篇目支持 id 或 year:textNo（如 2010:1）。`,
+  practice: `用法：kaoyan practice grade|history|batch|reveal|diff|diffs\n  grade <篇目> --answers 1=A,2=B,...\n  history\n  batch --ids 1-10 --official [--dry-run]\n  reveal <篇目>\n  diff <篇目> --q 3 --ai B --official-answer D [--reason ...]\n  diffs <篇目>`,
+  pipeline: `用法：kaoyan pipeline run|batch|status|active|pause|resume|cancel|retry\n  run <篇目> [--answers ...] [--timeout 90] [--no-llm]\n  batch --ids 1-20 [--no-llm]\n  status <jobId> / active <篇目>`,
+  interactive: `用法：kaoyan interactive status|step|finish|history\n  status <篇目>\n  step <篇目> --q 1 --stage question|locate|solve\n  finish <篇目> --q 1 --answer A [--qtype detail] [--para 2]\n  history <篇目>`,
+  wrong: `用法：kaoyan wrong list|retry|unmaster|remove\n  list [--mastered|--unmastered]\n  retry <id> --answer B\n  unmaster <id>\n  remove <id>`,
+  insight: `用法：kaoyan insight stats|summary|review-*|get|analyze|recommend|batch|save-analysis|problems|recommendation|list|save|remove\n  stats / summary / review-queue / review-start <id> / review-done <id>\n  get <id> / analyze <id>（需 LLM）/ recommend [--force]（需 LLM）\n  batch --ids 1,2,3                     批量诊断（需 LLM）\n  save-analysis --wrong <id> [--error-type k] [--root-cause ...] [--suggestion ...]\n  problems [--limit 8]                  针对性习题\n  recommendation                        已缓存的备考建议\n  list [--wrong <id>] / save --content ... / remove --id <id>  感悟笔记`,
+  vocab: `用法：kaoyan vocab list|lookup|set|image|remove\n  list [--familiarity 0|1|2]\n  lookup <word> [--context ...] [--passage 1]（需 LLM）\n  set <id> 2 / image <id>（需 LLM）/ remove <id>`,
+  essay: `用法：kaoyan essay list|detail|save|review|remove|drafts|materials|draft-*|material-*\n  见 docs/CLI 使用指南.md 5.4 节。`,
+  admin: `用法：kaoyan admin overview|users|user|reset-password|reset-recovery|user-data|clear-user|delete-user|settings|set|clause|tickets|ticket-reply|notice|notice-remove\n  危险操作需 --yes。`,
+  generate: `用法：kaoyan generate create|list|show|practice\n  create --topic "..." [--difficulty medium] [--focus detail,infer]（需 LLM）\n  list / show <id> / practice <id> --answers ...`,
+  ticket: `用法：kaoyan ticket list|show|create|reply|close|notices\n  create --title "..." --content "..." [--kind bug|suggest|question|other]`,
+  pref: `用法：kaoyan pref get <key> | pref set <key> <value>`,
+  channel: `用法：kaoyan channel list|test|models|add-model|create|update|remove|bindings|bind|unbind|set-bindings|resolve|self-check\n  bindings                              绑定列表（全站 + 个人）\n  bind --role R --channel ID --model M [--effort low|medium|high] [--personal]\n  unbind --role R [--personal]\n  set-bindings --file plan.json [--personal]\n  resolve --role R [--kind chat|image]  角色实际路由（无绑定输出 null）\n  self-check                            渠道连通 + 角色试跑自检`,
+  prompt: `用法：kaoyan prompt list|show|save\n  list [--role agent_solver]\n  show <role>\n  save <role> --name "..." [--file prompt.txt] [--content ...] [--personal]`,
+  retro: `用法：kaoyan retro for <recordId> | retro create --record <id> [--note ...]（需 LLM）`,
+  auth: `用法：kaoyan auth me|site-info|register|login|logout|recovery-question|reset-password|change-password|change-recovery|update-profile|export-data|delete-account\n  logout  退出登录（清本地会话字段；CLI 身份仍由 --user 决定）`,
+  user: `用法：kaoyan user list\n公开用户列表（ID / 昵称 / 头像 / 注册时间）。`,
+  stats: `用法：kaoyan stats [--json]\n学习统计：正确率 / 题型 / 年份 / 分源。`,
+  export: `用法：kaoyan export backup [--out file] | export import <file> [--apply]\n默认预演，--apply 才真正写入。`,
+  llm: `用法：kaoyan llm setup|test|models|route|config\n  setup --base <url> --key <key> --model <model> [--image-model ...] [--protocol openai|anthropic]\n  test / models / route / config`,
+  call: `用法：kaoyan call <router.proc> [--input '<json>'] [--input-file <path>]\n直接调用任意 tRPC 端点并输出 JSON。`,
+};
 
 /* ------------------------------------------------------------------ */
 /* doctor / db                                                         */
@@ -599,7 +740,179 @@ async function methodCommand(ctx: CliContext, rest: string[], flags: Flags): Pro
     jsonOut(result);
     return 0;
   }
-  throw new Error(`未知 method 子命令：${sub}（可用 clauses / parse-sentence）`);
+  if (sub === "assoc-image") {
+    const ref = rest[1] ?? flagStr(flags, "ref");
+    if (!ref || !/^\d+$/.test(ref)) {
+      throw new Error("用法：method assoc-image <refId> --kind exam|generated --type scene|vocab");
+    }
+    const kind = parseKind(flags);
+    const type = flagStr(flags, "type");
+    if (type !== "scene" && type !== "vocab") {
+      throw new Error(`--type 只能是 scene 或 vocab；收到：${type ?? "（空）"}`);
+    }
+    await ctx.ensureLlm(flags);
+    const result = await ctx.caller.method.assocImage({ kind, refId: Number(ref), type });
+    if (flagBool(flags, "json")) jsonOut(result);
+    else {
+      section(`联想图 · ${kind} #${ref} · ${type === "scene" ? "场景" : "词汇"}`);
+      kv("缓存", result.cached ? "命中" : "新生成");
+      kv("说明", result.captionZh || "—");
+      kv("配图", `${result.image?.length ?? 0} bytes dataURL`);
+      const links = result.links as { label?: string; noteZh?: string }[] | undefined;
+      if (Array.isArray(links) && links.length) {
+        table(["标签", "说明"], links.map((l) => [l.label ?? "—", truncate(String(l.noteZh ?? ""), 50)]));
+      }
+    }
+    return 0;
+  }
+  throw new Error(`未知 method 子命令：${sub}（可用 clauses / parse-sentence / assoc-image）`);
+}
+
+/* ------------------------------------------------------------------ */
+/* 解析 Agent                                                          */
+/* ------------------------------------------------------------------ */
+
+async function agentCommand(ctx: CliContext, rest: string[], flags: Flags): Promise<number> {
+  const sub = rest[0] ?? "structure";
+  const json = flagBool(flags, "json");
+
+  if (sub === "structure") {
+    const detail = await getPassage(ctx, rest[1] ?? "");
+    await ctx.ensureLlm(flags);
+    const result = await ctx.caller.agent.analyzeStructure({ passageId: detail.passage.id });
+    if (json) jsonOut(result);
+    else {
+      section(`结构分析 · ${detail.passage.year} 年 Text${detail.passage.textNo}`);
+      kv("模型", result.model);
+      jsonOut(result.structure);
+    }
+    return 0;
+  }
+
+  if (sub === "questions") {
+    const detail = await getPassage(ctx, rest[1] ?? "");
+    await ctx.ensureLlm(flags);
+    const result = await ctx.caller.agent.analyzeQuestions({ passageId: detail.passage.id });
+    if (json) jsonOut(result);
+    else {
+      section(`审题 · ${detail.passage.year} 年 Text${detail.passage.textNo}（${result.items.length} 题）`);
+      table(
+        ["题号", "题型", "内容"],
+        result.items.map((item) => [
+          item.qNo ?? "—",
+          item.qType ?? "—",
+          truncate(JSON.stringify(item), 80),
+        ]),
+      );
+      kv("模型", result.model);
+    }
+    return 0;
+  }
+
+  if (sub === "locate") {
+    const detail = await getPassage(ctx, rest[1] ?? "");
+    let analysis: Record<string, unknown>[];
+    if (flagStr(flags, "analysis") !== undefined) analysis = readItemsArg(flags, "analysis", true);
+    else if (flagStr(flags, "from-questions") !== undefined) analysis = readItemsArg(flags, "from-questions", true);
+    else {
+      throw new Error(
+        "缺少审题结果：用 --analysis <文件|@内联JSON>（可直接用 agent questions 的输出），或 --from-questions <文件>",
+      );
+    }
+    if (analysis.length === 0) throw new Error("审题结果为空，无法定位");
+    await ctx.ensureLlm(flags);
+    const result = await ctx.caller.agent.locate({
+      passageId: detail.passage.id,
+      questionAnalysis: analysis,
+    });
+    if (json) jsonOut(result);
+    else {
+      section(`定位 · ${detail.passage.year} 年 Text${detail.passage.textNo}（${result.items.length} 题）`);
+      table(
+        ["题号", "定位内容"],
+        result.items.map((item) => [item.qNo ?? "—", truncate(JSON.stringify(item), 90)]),
+      );
+      kv("模型", result.model);
+    }
+    return 0;
+  }
+
+  if (sub === "solve") {
+    const detail = await getPassage(ctx, rest[1] ?? "");
+    if (flagStr(flags, "analysis") === undefined) {
+      throw new Error("缺少 --analysis：先运行 agent questions，或传入审题结果 JSON 文件");
+    }
+    const analysis = readItemsArg(flags, "analysis", true);
+    if (analysis.length === 0) throw new Error("审题结果为空，无法解题");
+    const locate = readItemsArg(flags, "locate", true);
+    if (locate.length === 0) throw new Error("定位结果为空，无法解题");
+    const structure = readObjectArg(flags, "structure");
+    const answersRaw = flagStr(flags, "answers");
+    const userAnswers = answersRaw ? parseUserAnswersById(answersRaw, detail.questions) : undefined;
+    await ctx.ensureLlm(flags);
+    const result = await ctx.caller.agent.solve({
+      passageId: detail.passage.id,
+      questionAnalysis: analysis,
+      locateResult: locate,
+      structure,
+      userAnswers,
+    });
+    if (json) jsonOut(result);
+    else {
+      section(`解题 · ${detail.passage.year} 年 Text${detail.passage.textNo}`);
+      table(
+        ["题号", "AI 答案"],
+        result.solved.map((raw) => {
+          const item = raw as { qNo?: number; answer?: string };
+          return [item.qNo ?? "—", item.answer ?? "—"];
+        }),
+      );
+      kv("复核", result.review?.pass ? "通过" : "留疑");
+      if (result.verdicts && Object.keys(result.verdicts).length) {
+        const rows = detail.questions
+          .filter((q) => String(q.id) in result.verdicts)
+          .map((q) => [q.qNo, userAnswers?.[String(q.id)] ?? "—", result.verdicts[String(q.id)] ? "对" : "错"]);
+        table(["题号", "我的答案", "判定"], rows);
+      }
+      kv("模型", result.model);
+    }
+    return 0;
+  }
+
+  if (sub === "analyses") {
+    const detail = await getPassage(ctx, rest[1] ?? "");
+    const kind = parseKind(flags);
+    const rows = await ctx.caller.agent.analysisList({ kind, passageId: detail.passage.id });
+    if (json) jsonOut(rows);
+    else {
+      section(`解析历史 · ${detail.passage.year} 年 Text${detail.passage.textNo} · ${kind}（${rows.length}）`);
+      table(
+        ["ID", "来源", "模型", "创建时间"],
+        rows.map((r) => [r.id, r.source ?? kind, r.modelUsed ?? "—", fmtDate(r.createdAt)]),
+      );
+    }
+    return 0;
+  }
+
+  if (sub === "records") {
+    const detail = await getPassage(ctx, rest[1] ?? "");
+    const rows = await ctx.caller.agent.recordsByPassage({ passageId: detail.passage.id });
+    if (json) jsonOut(rows);
+    else {
+      section(`做题记录 · ${detail.passage.year} 年 Text${detail.passage.textNo}（${rows.length}）`);
+      table(
+        ["ID", "得分", "用时(秒)", "时间"],
+        rows.map((r) => {
+          const total = r.verdicts ? Object.keys(r.verdicts).length : 0;
+          const correct = r.verdicts ? Object.values(r.verdicts).filter(Boolean).length : 0;
+          return [r.id, `${correct}/${total}`, r.durationSec ?? "—", fmtDate(r.createdAt)];
+        }),
+      );
+    }
+    return 0;
+  }
+
+  throw new Error(`未知 agent 子命令：${sub}（可用 structure / questions / locate / solve / analyses / records）`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1477,6 +1790,141 @@ async function insightCommand(ctx: CliContext, rest: string[], flags: Flags): Pr
     return 0;
   }
 
+  if (sub === "batch") {
+    const spec = flagStr(flags, "ids");
+    if (!spec) throw new Error("用法：insight batch --ids 1,2,3（最多 50 题）");
+    const wrongIds = parseIdList(spec, 50);
+    await ctx.ensureLlm(flags);
+    const result = await ctx.caller.insight.analyzeBatch({ wrongIds });
+    if (json) jsonOut(result);
+    else {
+      section(`批量诊断 · ${result.okCount}/${result.results.length} 成功`);
+      table(
+        ["错题ID", "结果", "说明"],
+        result.results.map((r) => [r.wrongId, r.ok ? "成功" : "失败", r.error ?? "—"]),
+      );
+    }
+    return result.results.every((r) => r.ok) ? 0 : 1;
+  }
+
+  if (sub === "save-analysis") {
+    const wrongId = flagNum(flags, "wrong");
+    if (wrongId === undefined) {
+      throw new Error(
+        "用法：insight save-analysis --wrong <wrongId> [--error-type k] [--root-cause ...] [--suggestion ...]",
+      );
+    }
+    const errorType = flagStr(flags, "error-type");
+    if (errorType !== undefined && !ERROR_TYPE_ZH.has(errorType)) {
+      throw new Error(`未知错误类型：${errorType}（可用 ${[...ERROR_TYPE_ZH.keys()].join(" / ")}）`);
+    }
+    const result = await ctx.caller.insight.saveAnalysis({
+      wrongId,
+      errorType,
+      rootCause: flagStr(flags, "root-cause"),
+      suggestion: flagStr(flags, "suggestion"),
+    });
+    if (json) jsonOut(result);
+    else ok(`诊断书已保存（错题 #${wrongId}）`);
+    return 0;
+  }
+
+  if (sub === "problems") {
+    const limit = flagNum(flags, "limit") ?? 8;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+      throw new Error("--limit 须为 1-20 的整数");
+    }
+    const result = await ctx.caller.insight.practiceProblems({ limit });
+    if (json) jsonOut(result);
+    else {
+      section(`针对性习题（${result.items.length}）`);
+      table(
+        ["题目ID", "篇目", "题号", "题型", "题干"],
+        result.items.map((r) => [
+          r.questionId,
+          r.year ? `${r.year} Text${r.textNo}` : `#${r.passageId}`,
+          r.qNo,
+          r.qType,
+          truncate(r.stem, 60),
+        ]),
+      );
+    }
+    return 0;
+  }
+
+  if (sub === "recommendation") {
+    const result = (await ctx.caller.insight.getRecommendation()) as Record<string, unknown> | null;
+    if (json) jsonOut(result);
+    else if (!result) warn("暂无备考建议缓存（先运行 insight recommend）");
+    else {
+      section("备考建议（缓存）");
+      kv("标题", result.headline ?? "—");
+      kv("建议", result.advice ?? "—");
+      kv("重点题型", Array.isArray(result.focusTypes) ? result.focusTypes.join(" / ") : "—");
+      kv("更新", fmtDate(result.updatedAt));
+    }
+    return 0;
+  }
+
+  if (sub === "list") {
+    const wrongId = flagNum(flags, "wrong");
+    const rows = await ctx.caller.insight.insightList(wrongId === undefined ? undefined : { wrongId });
+    if (json) jsonOut(rows);
+    else {
+      section(`感悟笔记（${rows.length}）`);
+      table(
+        ["ID", "错题", "错因", "状态", "内容", "更新"],
+        rows.map((r) => [
+          r.id,
+          r.wrongId ?? "—",
+          r.errorType || "—",
+          r.status === "understood" ? "已想通" : "待复习",
+          truncate(r.content, 50),
+          fmtDate(r.updatedAt),
+        ]),
+      );
+    }
+    return 0;
+  }
+
+  if (sub === "save") {
+    const content = flagStr(flags, "content");
+    if (!content || !content.trim()) {
+      throw new Error(
+        '用法：insight save --content "..." [--wrong <id>] [--id <id>] [--status attention|understood] [--error-type k]',
+      );
+    }
+    const statusRaw = flagStr(flags, "status") ?? "attention";
+    if (statusRaw !== "attention" && statusRaw !== "understood") {
+      throw new Error(`--status 只能是 attention 或 understood；收到：${statusRaw}`);
+    }
+    const errorType = flagStr(flags, "error-type") ?? "";
+    if (errorType && !ERROR_TYPE_ZH.has(errorType)) {
+      throw new Error(`未知错误类型：${errorType}（可用 ${[...ERROR_TYPE_ZH.keys()].join(" / ")}）`);
+    }
+    const result = await ctx.caller.insight.insightSave({
+      id: flagNum(flags, "id"),
+      wrongId: flagNum(flags, "wrong"),
+      errorType,
+      content,
+      status: statusRaw,
+    });
+    if (json) jsonOut(result);
+    else ok(`感悟已保存 #${result.id}`);
+    return 0;
+  }
+
+  if (sub === "remove") {
+    const id = flagNum(flags, "id") ?? (rest[1] !== undefined ? Number(rest[1]) : undefined);
+    if (id === undefined || !Number.isFinite(id)) {
+      throw new Error("用法：insight remove --id <id>");
+    }
+    const result = await ctx.caller.insight.insightRemove({ id });
+    if (json) jsonOut(result);
+    else ok(`感悟 #${id} 已删除`);
+    return 0;
+  }
+
   const wrongId = Number(rest[1]);
   if (!Number.isFinite(wrongId)) throw new Error(`用法：insight ${sub} <wrongId>`);
   if (sub === "get") {
@@ -2262,7 +2710,146 @@ async function channelCommand(ctx: CliContext, rest: string[], flags: Flags): Pr
     return 0;
   }
 
-  throw new Error(`未知 channel 子命令：${sub}（可用 list/test/models/add-model/create/update/remove）`);
+  if (sub === "bindings") {
+    const rows = (await ctx.caller.channel.listBindings()) as Record<string, unknown>[];
+    const channels = (await ctx.caller.channel.list()) as Record<string, unknown>[];
+    const nameOf = new Map(channels.map((c) => [Number(c.id), String(c.name)]));
+    if (json) jsonOut(rows);
+    else {
+      section(`角色绑定（${rows.length}）`);
+      table(
+        ["角色", "范围", "渠道", "模型", "思考强度"],
+        rows.map((r) => [
+          r.role,
+          r.userId === null || r.userId === undefined ? "全站" : `个人#${r.userId}`,
+          `${nameOf.get(Number(r.channelId)) ?? "?"} (#${r.channelId})`,
+          r.model,
+          r.reasoningEffort ?? "—",
+        ]),
+      );
+    }
+    return 0;
+  }
+
+  if (sub === "bind") {
+    const role = flagStr(flags, "role");
+    const channelId = flagNum(flags, "channel");
+    const model = flagStr(flags, "model");
+    if (!role || channelId === undefined || !model) {
+      throw new Error(
+        "用法：channel bind --role <角色> --channel <渠道ID> --model <模型> [--effort low|medium|high] [--personal]",
+      );
+    }
+    const roleIds = new Set<string>(BINDING_ROLES.map((r) => r.id));
+    if (!roleIds.has(role)) {
+      throw new Error(`未知角色：${role}（可用 ${[...roleIds].join(" / ")}）`);
+    }
+    const effort = flagStr(flags, "effort");
+    const efforts = ["none", "low", "medium", "high", "xhigh", "max"];
+    if (effort !== undefined && !efforts.includes(effort)) {
+      throw new Error(`--effort 只能是 ${efforts.join(" / ")}；收到：${effort}`);
+    }
+    const result = await ctx.caller.channel.setBinding({
+      role,
+      channelId,
+      model,
+      reasoningEffort: effort as "none" | "low" | "medium" | "high" | "xhigh" | "max" | undefined,
+      personal: flagBool(flags, "personal"),
+    });
+    if (json) jsonOut(result);
+    else ok(`已绑定 ${role} → 渠道 #${channelId} · ${model}${flagBool(flags, "personal") ? "（个人）" : "（全站）"}`);
+    return 0;
+  }
+
+  if (sub === "unbind") {
+    const role = flagStr(flags, "role");
+    if (!role) throw new Error("用法：channel unbind --role <角色> [--personal]");
+    const result = await ctx.caller.channel.removeBinding({ role, personal: flagBool(flags, "personal") });
+    if (json) jsonOut(result);
+    else ok(`已解除绑定：${role}${flagBool(flags, "personal") ? "（个人）" : "（全站）"}`);
+    return 0;
+  }
+
+  if (sub === "set-bindings") {
+    const file = flagStr(flags, "file");
+    if (!file) throw new Error("用法：channel set-bindings --file <plan.json> [--personal]");
+    let data: unknown;
+    try {
+      data = readJsonFile(file);
+    } catch (error) {
+      throw new Error(`--file 不是合法 JSON：${errText(error)}`);
+    }
+    const wrapped = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+    const rawItems = Array.isArray(data) ? data : wrapped?.items;
+    if (!Array.isArray(rawItems)) {
+      throw new Error("--file 应为数组，或包含 items 字段的对象（[{role, binding:{channelId,model}|null}]）");
+    }
+    const roleIds = new Set<string>(BINDING_ROLES.map((r) => r.id));
+    const items = rawItems.map((raw, i) => {
+      const item = raw as { role?: unknown; binding?: unknown };
+      const role = String(item.role ?? "");
+      if (!roleIds.has(role)) throw new Error(`第 ${i + 1} 项角色未知：${role}`);
+      if (item.binding === null || item.binding === undefined) return { role, binding: null };
+      const b = item.binding as { channelId?: unknown; model?: unknown; reasoningEffort?: unknown };
+      const channelId = Number(b.channelId);
+      const model = String(b.model ?? "");
+      if (!Number.isFinite(channelId) || !model) {
+        throw new Error(`第 ${i + 1} 项绑定缺少 channelId 或 model`);
+      }
+      const effort = b.reasoningEffort === null || b.reasoningEffort === undefined ? undefined : String(b.reasoningEffort);
+      return { role, binding: { channelId, model, reasoningEffort: effort } };
+    });
+    const result = await ctx.caller.channel.setBindings(
+      { items, personal: flagBool(flags, "personal") } as unknown as Parameters<
+        typeof ctx.caller.channel.setBindings
+      >[0],
+    );
+    if (json) jsonOut(result);
+    else ok(`已批量保存 ${result.count} 条绑定${flagBool(flags, "personal") ? "（个人）" : "（全站）"}`);
+    return 0;
+  }
+
+  if (sub === "resolve") {
+    const role = flagStr(flags, "role");
+    if (!role) throw new Error("用法：channel resolve --role <角色> [--kind chat|image]");
+    const kindRaw = flagStr(flags, "kind") ?? "chat";
+    if (kindRaw !== "chat" && kindRaw !== "image") {
+      throw new Error(`--kind 只能是 chat 或 image；收到：${kindRaw}`);
+    }
+    const result = (await ctx.caller.channel.resolve({ role, kind: kindRaw })) as Record<string, unknown> | null;
+    if (json) jsonOut(result);
+    else if (!result) warn(`角色 ${role} 当前无可用绑定（返回 null）`);
+    else {
+      section(`角色路由 · ${role}`);
+      kv("渠道", `${result.name ?? "?"} (#${result.id ?? "?"})`);
+      kv("模型", result.model ?? "—");
+      kv("思考强度", result.reasoningEffort ?? "—");
+      kv("Key", result.apiKey ?? "—");
+    }
+    return 0;
+  }
+
+  if (sub === "self-check") {
+    const result = await ctx.caller.channel.selfCheck();
+    if (json) jsonOut(result);
+    else {
+      section(`渠道自检（${result.channels.length} 个渠道）`);
+      table(
+        ["渠道", "类型", "范围", "结果", "说明"],
+        result.channels.map((r) => [r.name, r.kind, r.scope, r.ok ? "正常" : "异常", truncate(String(r.detail), 50)]),
+      );
+      section(`角色试跑（${result.roles.length} 个角色）`);
+      table(
+        ["角色", "来源", "结果", "说明"],
+        result.roles.map((r) => [r.role, r.source || "—", r.ok ? "正常" : "异常", truncate(String(r.detail), 50)]),
+      );
+    }
+    return result.roles.every((r) => r.ok) ? 0 : 1;
+  }
+
+  throw new Error(
+    `未知 channel 子命令：${sub}（可用 list/test/models/add-model/create/update/remove/bindings/bind/unbind/set-bindings/resolve/self-check）`,
+  );
 }
 
 async function promptCommand(ctx: CliContext, rest: string[], flags: Flags): Promise<number> {
@@ -2448,6 +3035,30 @@ async function authCommand(ctx: CliContext, rest: string[], flags: Flags): Promi
     return 0;
   }
 
+  if (sub === "logout") {
+    const result = await ctx.caller.auth.logout();
+    // 清本地登录态：配置文件中可能残留的 session/token/auth 字段（CLI 业务身份仍由 --user 决定）
+    const file = configPath(flags);
+    let cleared = false;
+    if (fs.existsSync(file)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+        if ("session" in data || "token" in data || "auth" in data) {
+          delete data.session;
+          delete data.token;
+          delete data.auth;
+          fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+          cleared = true;
+        }
+      } catch {
+        // 配置损坏时不阻断退出登录
+      }
+    }
+    if (json) jsonOut({ ...result, cleared });
+    else ok(`已退出登录${cleared ? "，本地会话字段已清除" : ""}（CLI 身份仍由 --user 决定）`);
+    return 0;
+  }
+
   if (sub === "recovery-question") {
     const name = flagStr(flags, "name") ?? "";
     if (!name) throw new Error("用法：auth recovery-question --name <昵称>");
@@ -2542,6 +3153,23 @@ async function authCommand(ctx: CliContext, rest: string[], flags: Flags): Promi
   throw new Error(
     `未知 auth 子命令：${sub}（可用 me/site-info/register/login/recovery-question/reset-password/change-password/change-recovery/update-profile/export-data/delete-account）`,
   );
+}
+
+async function userCommand(ctx: CliContext, rest: string[], flags: Flags): Promise<number> {
+  const sub = rest[0] ?? "list";
+  if (sub === "list") {
+    const rows = (await ctx.caller.user.list()) as Record<string, unknown>[];
+    if (flagBool(flags, "json")) jsonOut(rows);
+    else {
+      section(`用户列表（${rows.length}）`);
+      table(
+        ["ID", "昵称", "头像", "注册时间"],
+        rows.map((r) => [r.id, r.name, r.avatarChar ?? "—", fmtDate(r.createdAt)]),
+      );
+    }
+    return 0;
+  }
+  throw new Error(`未知 user 子命令：${sub}（可用 list）`);
 }
 
 async function exportCommand(ctx: CliContext, rest: string[], flags: Flags): Promise<number> {
@@ -2789,6 +3417,8 @@ async function dispatch(ctx: CliContext, positionals: string[], flags: Flags): P
       return knowledgeCommand(ctx, positionals.slice(1), flags);
     case "method":
       return methodCommand(ctx, positionals.slice(1), flags);
+    case "agent":
+      return agentCommand(ctx, positionals.slice(1), flags);
     case "practice":
       return practiceCommand(ctx, positionals.slice(1), flags);
     case "pipeline":
@@ -2819,6 +3449,8 @@ async function dispatch(ctx: CliContext, positionals: string[], flags: Flags): P
       return retroCommand(ctx, positionals.slice(1), flags);
     case "auth":
       return authCommand(ctx, positionals.slice(1), flags);
+    case "user":
+      return userCommand(ctx, positionals.slice(1), flags);
     case "stats":
       return statsCommand(ctx, flags);
     case "export":
@@ -2848,7 +3480,13 @@ async function main(argv: string[]): Promise<number> {
     line(`kaoyan ${version(path.resolve(process.env.KAOYAN_ROOT ?? process.cwd()))}`);
     return 0;
   }
-  if (flagBool(flags, "help") || !cmd || cmd === "help") {
+  if (flagBool(flags, "help")) {
+    setQuiet(false);
+    if (cmd && cmd !== "help" && GROUP_HELP[cmd]) line(GROUP_HELP[cmd]);
+    else printHelp();
+    return 0;
+  }
+  if (!cmd || cmd === "help") {
     setQuiet(false);
     printHelp();
     return 0;

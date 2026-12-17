@@ -92,6 +92,10 @@ npm run cli -- ticket list
 npm run cli -- stats
 npm run cli -- pipeline run 1 --json --timeout 90
 npm run cli -- wrong list --unmastered
+npm run cli -- insight problems --limit 5
+npm run cli -- agent analyses 1 --kind exam
+npm run cli -- channel bindings
+npm run cli -- user list
 npm run cli -- export backup --out ./backup.json
 ```
 
@@ -99,7 +103,8 @@ npm run cli -- export backup --out ./backup.json
 
 - **全部输出可 JSON 化**：`--json` 下 stdout 只含 JSON（告警/错误走 stderr），方便 `jq` 与脚本断言。
 - **数据隔离**：默认工作库 `~/.kaoyan-cli/work.db`；`--ephemeral` 退出即丢，`--readonly` 不回写，适合大规模并发试验。
-- **CI 已接入**：`npm run cli:test` 覆盖 22 组端到端断言（体检、判分、批量判分/批量流水线、工单闭环、错题闭环、备份、`--ephemeral` 隔离等）；`npm run cli:test:llm` 再用本地 mock 模型跑 5 组 LLM 路径（命题、差异分析、作文草稿、复盘定制卷）。
+- **端点全覆盖**：`npm run cli:coverage` 校验 CLI 已接入全部 **136/136** 个 tRPC procedure（缺失即失败）。
+- **CI 已接入**：`npm run cli:test` 先跑覆盖率自检，再覆盖 27 组端到端断言（体检、判分、批量判分/批量流水线、工单闭环、错题闭环、备份、agent 解析历史、insight 感悟/习题、渠道绑定、`--ephemeral` 隔离等）；`npm run cli:test:llm` 再用本地 mock 模型跑 5 组 LLM 路径（命题、差异分析、作文草稿、复盘定制卷）。
 - **完整命令表、LLM 配置与批处理示例**：[docs/CLI 使用指南.md](docs/CLI 使用指南.md)。
 
 ## 常见问题 FAQ

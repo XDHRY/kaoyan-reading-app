@@ -24,6 +24,9 @@
 | 跟我练（逐题参照 / 记录） | `interactive status` / `step` / `finish` | 否（参照来自已有解析） |
 | 错题本（列表 / 重练 / 掌握 / 删除） | `wrong list` / `retry` / `unmaster` / `remove` | 否 |
 | 错因统计 / 备考建议 / 艾宾浩斯复习 | `insight ...` | `recommend` / `analyze` 需要 |
+| 批量诊断 / 手动诊断书 / 针对性习题 | `insight batch` / `save-analysis` / `problems` | `batch` 需要 |
+| 感悟笔记（列表 / 保存 / 删除 / 缓存建议） | `insight list` / `save` / `remove` / `recommendation` | 否 |
+| 解析 Agent（结构 / 审题 / 定位 / 解题 / 历史 / 记录） | `agent ...` | 结构/审题/定位/解题需要 |
 | 生词本（列表 / 查词 / 熟悉度 / 配图） | `vocab ...` | `lookup` / `image` 需要 |
 | 作文（列表 / 详情 / 保存 / 批改） | `essay ...` | `review` 需要 |
 | 作文草稿全流程（提纲 → 逐段 → 收稿） | `essay draft-*` | `draft-start` / `draft-write*` 需要 |
@@ -31,16 +34,18 @@
 | AI 出题（命题 / 题集 / 判分） | `generate ...` | `create` 需要 |
 | 工单与公告（提交 / 追问 / 关闭 / 公告榜） | `ticket ...` | 否 |
 | LLM 渠道（列表 / 连通 / 模型 / 增删改） | `channel ...` | `test` / `models` 需要 |
+| 角色绑定（列表 / 绑定 / 解绑 / 批量 / 路由 / 自检） | `channel bindings` / `bind` / `unbind` / `set-bindings` / `resolve` / `self-check` | `self-check` 需要 |
 | 提示词资产（列表 / 查看 / 保存版本） | `prompt ...` | 否 |
 | 复盘定制卷（按错题 + 诊断生成仿真卷） | `retro ...` | `create` 需要 |
 | 账号（注册 / 登录 / 找回 / 改密 / 资料 / 导出 / 注销） | `auth ...` | 否 |
 | 个人偏好（键值） | `pref get` / `pref set` | 否 |
-| 方法论知识卡 / SOP 条款 / 长难句拆解 | `knowledge` / `method` | `parse-sentence` 需要 |
+| 方法论知识卡 / SOP 条款 / 长难句拆解 / 联想图 | `knowledge` / `method` | `parse-sentence` / `assoc-image` 需要 |
+| 用户列表（公开） | `user list` | 否 |
 | 全量备份 / 导入 | `export backup` / `import` | 否 |
 | 任意 tRPC 端点直调 | `call <router.proc>` | 视端点而定 |
 | LLM 渠道配置 / 连通 / 模型列表 / 路由 | `llm setup` / `test` / `models` / `route` | 需要 |
 
-**CLI 不覆盖的部分**：需要浏览器交互的完整界面（图表、拖拽、图片预览、作文逐段可视化编辑、管理台可视操作）以及登录/注册等账号安全流程（CLI 用 `--user` 模拟身份，用 `admin` 管理用户）。这些仍用 Web / APK；其余端点可通过 `call <router.proc>` 直调。
+**端点覆盖**：CLI 现已覆盖后端全部 **136/136** 个 tRPC procedure（`npm run cli:coverage` 自检，缺失数必须为 0）。不覆盖的只剩需要浏览器交互的完整界面（图表、拖拽、图片预览、作文逐段可视化编辑、管理台可视操作）；CLI 用 `--user` 模拟身份，用 `admin` 管理用户，其余端点也可通过 `call <router.proc>` 直调。
 
 ---
 
@@ -145,6 +150,8 @@ npm run cli -- knowledge list
 npm run cli -- knowledge show S1
 npm run cli -- method clauses
 npm run cli -- method parse-sentence "That is why..." --ref 1 --para 1 --sent 0   # 需 LLM
+npm run cli -- method assoc-image 1 --kind exam --type scene      # 联想图（需 LLM）
+npm run cli -- method assoc-image 1 --kind exam --type vocab      # 词汇联想图（需 LLM）
 ```
 
 ### 5.3 练习与流水线
@@ -169,6 +176,25 @@ npm run cli -- pipeline pause|resume|cancel|retry <jobId>
 > `practice batch` / `pipeline batch` 支持 `--ids 1-10,15` 或 `--from 1 --to 68` 或 `--all`；有失败时退出码 1。
 > 流水线阶段：`structure → question → locate → solve → crosscheck`（五个阶段；界面上说的「六步」是做题方法，不是解析阶段）。
 
+### 5.3.1 解析 Agent（分步调用）
+
+```bash
+npm run cli -- agent structure 1                      # 结构分析（需 LLM）
+npm run cli -- agent questions 1                      # 审题（需 LLM）
+npm run cli -- agent questions 1 --json > q.json       # 审题结果落文件，供下一步复用
+npm run cli -- agent locate 1 --analysis q.json        # 定位（需 LLM）
+npm run cli -- agent locate 1 --from-questions q.json  # 等价写法
+npm run cli -- agent locate 1 --analysis '@[{"qNo":1,"qType":"detail"}]'   # 内联 JSON
+npm run cli -- agent locate 1 --analysis q.json --json > locate.json
+npm run cli -- agent solve 1 --analysis q.json --locate locate.json \
+  [--structure s.json] [--answers A,B,C,D,A]           # 解题（需 LLM）
+npm run cli -- agent analyses 1 [--kind exam|generated]   # 历史解析列表（无 LLM）
+npm run cli -- agent records 1                        # 该篇做题记录（无 LLM）
+```
+
+> `--analysis` / `--locate` 接受裸数组，或 `agent questions` / `agent locate` 输出的 `{items:[...]}` 包装；`--structure` 接受裸对象或 `{structure:{...}}`。
+> `--answers` 支持顺序字母（`A,B,C,D,A`，按题目顺序映射到题目 ID）与 `题号=字母`（`1=B,2=A`）两种写法。缺 `--analysis` / `--locate` 会以可读错误退出（退出码 1）。
+
 ### 5.4 错题 / 洞察 / 生词 / 作文
 
 ```bash
@@ -185,6 +211,13 @@ npm run cli -- insight review-done <wrongId> [--remembered]
 npm run cli -- insight get <wrongId>
 npm run cli -- insight analyze <wrongId>          # 需 LLM
 npm run cli -- insight recommend [--force]        # 需 LLM
+npm run cli -- insight batch --ids 1,2,3          # 批量诊断（需 LLM，最多 50）
+npm run cli -- insight save-analysis --wrong 1 --error-type locate --root-cause "定位偏差" --suggestion "先圈关键词"
+npm run cli -- insight problems [--limit 8]       # 针对性习题（纯 SQL）
+npm run cli -- insight recommendation             # 已缓存的备考建议
+npm run cli -- insight list [--wrong 1]           # 感悟笔记列表
+npm run cli -- insight save --content "转折词后才是重点" [--wrong 1] [--id 2] [--status attention|understood] [--error-type comprehend]
+npm run cli -- insight remove --id 2
 
 npm run cli -- vocab list [--familiarity 0|1|2]
 npm run cli -- vocab lookup word --context "..." --passage 1   # 需 LLM
@@ -300,6 +333,13 @@ npm run cli -- channel create --name "本地中转" --base http://127.0.0.1:8317
 npm run cli -- channel update <id> --models a,b --disable
 npm run cli -- channel remove <id> --yes
 
+npm run cli -- channel bindings                     # 全站 + 个人绑定列表
+npm run cli -- channel bind --role agent_solver --channel 1 --model gpt-5.5 [--effort medium] [--personal]
+npm run cli -- channel unbind --role agent_solver [--personal]
+npm run cli -- channel set-bindings --file plan.json [--personal]   # 批量草稿式保存
+npm run cli -- channel resolve --role agent_solver [--kind chat|image]   # 实际路由（无绑定输出 null）
+npm run cli -- channel self-check                   # 渠道连通 + 各角色试跑（需网络/LLM）
+
 npm run cli -- prompt list [--role agent_solver]
 npm run cli -- prompt show agent_solver
 npm run cli -- prompt save agent_solver --name "我的解题官" --file prompt.txt --personal
@@ -310,6 +350,7 @@ npm run cli -- retro create --passage 1 --kind exam --note "..."                
 ```
 
 > 提示词保存是**追加新版本并停用旧版**，不会物理删除历史；`--personal` 存个人覆盖，缺省写全站（需管理员）。`channel` 的 Key 输出始终掩码。
+> `set-bindings` 的 `plan.json` 形如 `[{"role":"agent_solver","binding":{"channelId":1,"model":"gpt-5.5","reasoningEffort":"medium"}},{"role":"agent_reviewer","binding":null}]`；`binding:null` 表示删除该角色绑定（跟随全局）。
 
 ### 5.10 账号（注册 / 登录 / 找回 / 资料）
 
@@ -318,6 +359,7 @@ npm run cli -- auth me
 npm run cli -- auth site-info
 npm run cli -- auth register --name alice --password secret123 --question "出生地" --answer "杭州"
 npm run cli -- auth login --name alice --password secret123
+npm run cli -- auth logout                         # 清本地会话字段（CLI 身份仍由 --user 决定）
 npm run cli -- auth recovery-question --name alice
 npm run cli -- auth reset-password --name alice --answer "杭州" --new-password secret456
 npm run cli -- auth change-password --user alice --old-password secret456 --new-password secret789
@@ -325,6 +367,8 @@ npm run cli -- auth change-recovery --user alice --password secret789 --question
 npm run cli -- auth update-profile --user alice --name alice2 --avatar A
 npm run cli -- auth export-data --user alice2 --out ./alice.json
 npm run cli -- auth delete-account --user alice2 --password secret789 --yes
+
+npm run cli -- user list                           # 公开用户列表（ID / 昵称 / 头像 / 注册时间）
 ```
 
 > CLI 的**业务身份仍由 `--user` 决定**；`auth login` 只验证账号密码并返回接口会话 token，不会把 token 写进配置。要切换用户，用 `--user <id|name>`。注销账号会删除该用户全部练习/错题/生词/个人提示词/绑定，必须加 `--yes`。
@@ -382,10 +426,16 @@ npm run cli -- --db /tmp/kaoyan-ci.db --reset db verify
 
 ```bash
 npm run cli:test
-# 覆盖 22 组断言：help/version、doctor、db verify、passage、knowledge/method、
+# 先跑 npm run cli:coverage（136/136 端点覆盖自检，缺失即失败），再跑 27 组断言：
+# help/version、doctor、db verify、passage、knowledge/method、
 # practice grade、错题闭环、stats、export、call、admin.overview、pipeline、
 # practice batch / reveal、pref + generate、ticket 闭环、channel/prompt/retro、
-# auth 注册→找回→注销闭环、pipeline batch、llm setup、--ephemeral、--readonly
+# auth 注册→找回→注销闭环、pipeline batch、llm setup、--ephemeral、--readonly、
+# user/channel bindings/resolve、insight list/problems/recommendation、
+# agent records/analyses、auth logout、LLM mutation 参数校验错误路径
+
+npm run cli:coverage
+# tRPC 端点总数：136 / CLI 已覆盖：136 / 缺失：0
 ```
 
 LLM 相关路径另有一套**本地 mock 模型**端到端测试，不需要真实密钥：
