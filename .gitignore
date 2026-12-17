@@ -36,7 +36,9 @@ dist-ssr
 *.tsbuildinfo
 # Build outputs
 dist/
-build/
+build/*
+!build/icon.png
+!build/icon.ico
 release/
 # Test coverage
 coverage/

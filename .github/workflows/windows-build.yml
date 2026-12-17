@@ -1,0 +1,44 @@
+name: Windows Release Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows · electron-builder
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22.12.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows packages
+        run: npm run dist:win
+
+      - name: Verify artifacts
+        shell: bash
+        run: |
+          ls -lh release/*.exe
+          count=$(ls release/*.exe 2>/dev/null | wc -l)
+          test "$count" -ge 2
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kaoyan-reading-windows
+          path: release/*.exe
+          if-no-files-found: error
