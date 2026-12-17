@@ -15,6 +15,8 @@
 - **截图补齐**：新增学习档案、工单中心、提示词资产、管理台、错因概览、SOP 图谱 6 张真实界面截图，并更新功能导览。
 - **隐私与仓库卫生（重要）**：`db/dump.tar.gz` 改为纯内容脱敏快照（62 MB → 0.6 MB），剔除用户、会话、口令哈希、个人记录与渠道记录；种子不再内置任何第三方中转站地址或密钥，改由 `SEED_CHANNEL_*` 环境变量注入；删除内部协作记录与过时的真实链路脚本；文档清理私人端点与本机路径。
 - **发布工程**：`.github/workflows/ci.yml` 触发分支放宽到 `release/**`、`feat/**`、`integration/**`；新增 `npm run shots` 截图流水线；修复 ESM 包内 `module.exports` 导致的云端构建失败。
+- **双端发布物**：v5.13.0 提供签名 release APK（沿用 v5.12.6 证书，可直接覆盖升级）与 Windows 便携 / 安装包；新增 `.github/workflows/windows-build.yml` 在 `windows-latest` 打包，`dist:win` 显式 `--publish never`；补齐 `build/icon.ico` 品牌图标。
+- **历史清理**：重写 Git 历史，移除 v5.9 初版全量快照中的用户、会话、口令哈希、个人记录与渠道数据；当前分支 / tag 仅保留脱敏内容快照，旧 SHA 缓存与 fork 副本需 GitHub Support 与 fork 所有者配合清理。
 
 ---
 

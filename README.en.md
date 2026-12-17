@@ -13,14 +13,14 @@
 
 | Platform | Download | Size | Notes |
 |---|---|---|---|
-| 📱 Android | [kaoyan-5.12.6-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.6/kaoyan-5.12.6-android.apk) | ~5 MB | Install and go; bundled corpus and offline DB; **no server, no network** |
-| 💻 Windows portable | [kaoyan-5.12.5-win.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) | ~119 MB | No registry writes; requires local MySQL 8 (or set `KYSOP_MYSQL_BIN`) |
-| 💻 Windows installer | [kaoyan-5.12.5-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) | ~119 MB | Shortcuts and uninstaller; Windows build remains v5.12.5 |
-| 🧪 Android (v5.13.0 pre-release) | [kaoyan-5.13.0-debug.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-debug.apk) | ~15 MB | CI **debug, unsigned** build with the unified line and CLI; testing only, use v5.12.6 for daily use |
+| 📱 Android | [kaoyan-5.13.0-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-android.apk) | ~14 MB | Signed release build; bundled corpus and offline DB; **no server, no network** |
+| 💻 Windows portable | [kaoyan-5.13.0-win.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-win.exe) | ~129 MB | No registry writes; requires local MySQL 8 (or set `KYSOP_MYSQL_BIN`) |
+| 💻 Windows installer | [kaoyan-5.13.0-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-setup.exe) | ~129 MB | Shortcuts and uninstaller; unsigned, SmartScreen may warn |
+| 🧪 Android (debug) | [kaoyan-5.13.0-debug.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-debug.apk) | ~15 MB | CI debug build for comparison only; use the signed APK for daily use |
 
-> ℹ️ **v5.12.6 remains the recommended stable build.** v5.13.0 is a pre-release with an unsigned debug APK only; it will become Latest once signed builds are available.
+> ✅ **v5.13.0 is now Latest.** Its Android signature matches v5.12.6, so it can be installed as an upgrade.
 >
-> ⚠️ **v5.12.6 uses a new Android signing key and cannot be installed over v5.12.5.** Export your data first, uninstall the old build, install the new APK, then import the backup.
+> ⚠️ **v5.12.5 and older use an old signing key and cannot be upgraded in place.** Export your data first, uninstall the old build, install the new APK, then import the backup.
 >
 > No iPhone/iPad client yet; iOS users can self-host the web build. The latest file is always on [Releases / latest](https://github.com/XDHRY/kaoyan-reading-app/releases/latest).
 
@@ -45,14 +45,14 @@
 
 ### Option 1: Android APK (recommended, zero dependencies)
 
-1. Download [kaoyan-5.12.6-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.6/kaoyan-5.12.6-android.apk)
+1. Download [kaoyan-5.13.0-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-android.apk)
 2. Allow installation from this source when prompted
 3. Register with a nickname and password (local account, no phone number)
 4. Open the exam library and start practising — offline
 
 ### Option 2: Windows EXE
 
-1. Download the [portable](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) or [installer](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) build
+1. Download the [portable](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-win.exe) or [installer](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-setup.exe) build
 2. Install MySQL 8 locally, or point `KYSOP_MYSQL_BIN` to `mysqld.exe`
 3. Double-click; a local browser page opens
 4. Register, then configure AI under “Settings → API Nodes” if needed
@@ -102,11 +102,10 @@ The CLI reuses the in-app tRPC caller and the SQLite offline DB, so grading and 
 
 | Item | Status |
 |---|---|
-| Current version | **v5.12.6** (released 2026-12-17; recommended stable; new Android signing key) |
-| Latest pre-release | **v5.13.0** (released 2026-12-18; unified line + privacy hardening; unsigned debug APK only) |
+| Current version | **v5.13.0** (released 2026-12-18; Latest; signed Android APK + Windows portable/installer) |
 | Main line | `main`, with the visual, offline/CLI and security lines merged |
-| CI | Node 22 gates, Vitest, offline DB, CLI end-to-end, Chromium smoke, Android debug APK |
-| Next | **v5.13.0 stable build** (signed APK, then promote to Latest) |
+| CI | Node 22 gates, Vitest, offline DB, CLI end-to-end, Chromium smoke, Android build, Windows packaging |
+| Maintenance | Maintenance mode: v5.13.x fixes and small features driven by issues/tickets |
 | Branching & releases | [docs/BRANCHES.md](docs/BRANCHES.md) |
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 | Known limitations | [docs/STATUS.md](docs/STATUS.md) |
@@ -116,9 +115,8 @@ The CLI reuses the in-app tRPC caller and the SQLite offline DB, so grading and 
 | 2026-08-05 | v5.9: faster solving, better sentence breakdown, visual API settings |
 | 2026-08-08 | v5.10 / v5.11: GitHub delivery, timezone/build fixes, SSRF hardening, 137 boundary checks |
 | 2026-12-17 | v5.12.6: security hardening and Android signing change |
-| 2026-12-18 | Unified line merged into `main`: visual redesign + offline APK + CLI + security |
-| 2026-12-18 | v5.13.0 pre-release: 137-endpoint CLI, sanitized snapshot, rebuilt docs/screenshots (debug APK) |
-| Planned | v5.13.0 stable: signed APK/Windows builds and post-release regression |
+| 2026-12-17 | Unified line merged into `main`: visual redesign + offline APK + CLI + security |
+| 2026-12-18 | v5.13.0: 137-endpoint CLI, sanitized snapshot, rebuilt docs/screenshots; signed APK + Windows packages promoted to Latest |
 
 ## Privacy and security
 
