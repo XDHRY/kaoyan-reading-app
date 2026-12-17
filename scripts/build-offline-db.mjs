@@ -17,7 +17,8 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const TMP_DIR = path.join(ROOT, "scripts", ".tmp");
+// 每个脚本独占子目录：并行跑测试时不能 rm 掉兄弟脚本的临时产物
+const TMP_DIR = path.join(ROOT, "scripts", ".tmp", "offline-db");
 const BUNDLE = path.join(TMP_DIR, "offline-build-core.mjs");
 
 async function main() {
