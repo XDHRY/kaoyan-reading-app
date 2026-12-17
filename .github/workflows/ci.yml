@@ -96,7 +96,7 @@ jobs:
 
       - name: Verifier 覆盖说明
         run: |
-          echo "::notice::仓库保留 verifier/v1 基线脚本；v5.1 之后部分验收资产按 verifier/README.md 记录曾位于开发环境 /mnt/agents/tmp_tests/，因此不把那些历史数字伪装成当前 GitHub CI 覆盖。"
+          echo "::notice::仓库保留 verifier/v1 基线脚本；v5.1 之后部分验收资产曾位于开发环境的临时目录（见 verifier/README.md），因此不把那些历史数字伪装成当前 GitHub CI 覆盖。"
           echo "::notice::涉及真实 LLM 的 verifier 用例需要独立的受控测试通道/密钥，不在 PR CI 中调用真实模型。"
 
       - name: 依赖安全报告（不阻断）

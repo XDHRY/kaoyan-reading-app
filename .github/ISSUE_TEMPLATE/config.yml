@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用手册 / CLI 指南
+    url: https://github.com/XDHRY/kaoyan-reading-app/tree/main/docs
+    about: 先查安装、刷题、离线库与命令行用法
+  - name: 安全问题（私下上报）
+    url: https://github.com/XDHRY/kaoyan-reading-app/security/policy
+    about: 请勿在公开 issue 中提交漏洞细节或真实密钥

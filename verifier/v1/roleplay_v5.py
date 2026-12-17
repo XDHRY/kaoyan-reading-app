@@ -5,8 +5,11 @@
 - 阿筱（移动端习惯的普通用户）：登录 → 历史档案 → 词汇本 → 个人中心改字号偏好(本地) → 统计页 → 误操作边界（非法输入）
 - 站长 admin：发公告 → 普通用户看到公告 → 撤公告
 """
-import sys, time, json
-sys.path.insert(0, "/app/.user/skills/kaoyan-reading-app/scripts")
+import os, sys, time, json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, os.environ.get("KAOYAN_SCRIPTS_DIR", str(ROOT / "scripts")))
 from trpc_call import Trpc, TrpcError
 
 BASE = "http://localhost:3000"

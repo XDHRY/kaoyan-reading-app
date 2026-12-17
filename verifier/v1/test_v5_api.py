@@ -12,16 +12,25 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
-sys.path.insert(0, "/app/.user/skills/kaoyan-reading-app/scripts")
-from trpc_call import Trpc, TrpcError  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, os.environ.get("KAOYAN_SCRIPTS_DIR", str(ROOT / "scripts")))
+try:
+    from trpc_call import Trpc, TrpcError  # noqa: E402
+except ImportError:
+    raise SystemExit(
+        "缺少 trpc_call.py：请把 Trpc 客户端放到 scripts/，"
+        "或设置 KAOYAN_SCRIPTS_DIR 指向其所在目录。"
+    )
 
 BASE = "http://localhost:3000"
-APP = "/mnt/agents/output/app"
+APP = os.environ.get("KAOYAN_APP_DIR", str(ROOT))
 PASSWORD = "Test#2026v5"
 
 passed: list[str] = []

@@ -8,10 +8,13 @@ solved 含 reflection / methodRefs 全合法 / saveResult 落库闭环。
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, "/app/.user/skills/kaoyan-reading-app/scripts")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, os.environ.get("KAOYAN_SCRIPTS_DIR", str(ROOT / "scripts")))
 from trpc_call import Trpc
 
 PASSWORD = "Test#2026v5"
