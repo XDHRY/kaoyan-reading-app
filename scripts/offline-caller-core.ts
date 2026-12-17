@@ -102,24 +102,36 @@ async function main(): Promise<void> {
 
   // 2. interactive：读 analyses 缓存（零 LLM）
   console.log("[2] interactive 读缓存链路");
+  // analyses 表同时存「五段式解析」与「联想图」等产物；解析缓存带 qAnalysis / questionAnalysis 数组
   const ana = db.exec(
-    'SELECT "passage_id", "payload" FROM "analyses" WHERE "source" = \'exam\' ORDER BY "id" DESC LIMIT 1',
+    'SELECT "passage_id", "payload" FROM "analyses" WHERE "source" = \'exam\' ORDER BY "id" DESC',
   );
   ok("offline.db 存在 exam analyses 缓存", ana.length > 0 && ana[0].values.length > 0);
   let refId = 1;
   let qNo = 1;
-  if (ana.length > 0 && ana[0].values.length > 0) {
-    refId = Number(ana[0].values[0][0]);
+  let picked = false;
+  const seenPassage = new Set<number>();
+  for (const [pid, raw] of ana[0]?.values ?? []) {
+    const passageId = Number(pid);
+    if (seenPassage.has(passageId)) continue; // availability 取该篇最新一条，旧行不参与
+    seenPassage.add(passageId);
     try {
-      const payload = JSON.parse(String(ana[0].values[0][1]));
-      const arr = Array.isArray((payload as { questions?: unknown[] })?.questions)
-        ? ((payload as { questions: { qNo?: number }[] }).questions)
-        : [];
-      if (arr.length > 0) qNo = Number(arr[0].qNo ?? 1);
+      const payload = JSON.parse(String(raw)) as {
+        qAnalysis?: { qNo?: number }[];
+        questionAnalysis?: { qNo?: number }[];
+      };
+      const arr = payload.qAnalysis ?? payload.questionAnalysis ?? [];
+      if (Array.isArray(arr) && arr.length > 0) {
+        refId = passageId;
+        qNo = Number(arr[0].qNo ?? 1);
+        picked = true;
+        break;
+      }
     } catch {
-      // payload 解析失败：断言会在下方失败
+      // 跳过非解析产物
     }
   }
+  ok("存在带题目解析的缓存", picked, `refId=${refId}`);
   const avail = await caller.interactive.availability({ kind: "exam", refId });
   ok("interactive.availability.ready === true", avail.ready === true, `refId=${refId}`);
   ok("availability.qCount > 0", avail.qCount > 0, `实际 ${avail.qCount}`);

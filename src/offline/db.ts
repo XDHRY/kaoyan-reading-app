@@ -14,6 +14,7 @@ import { drizzle } from "drizzle-orm/sql-js";
 import type { SQLJsDatabase } from "drizzle-orm/sql-js";
 import * as schema from "../../api/db/schema-sqlite";
 import { setOfflineDb } from "./connection";
+import { repairOfflineJson } from "./repair";
 // 必须先于任何 drizzle 查询执行（修复 sql-js driver 丢弃 customResultMapper 的缺陷）
 import "./patch-sqljs";
 
@@ -109,6 +110,8 @@ async function doInit(): Promise<void> {
   }
   sqlJs ??= await initSqlJs({ locateFile: () => wasmUrl });
   sqlDatabase = new sqlJs.Database(bytes);
+  const repaired = repairOfflineJson(sqlDatabase);
+  if (repaired) console.warn(`[offline-db] 修复旧缓存中的非法 JSON 行：${repaired}`);
   dbInstance = drizzle(sqlDatabase, { schema });
   setOfflineDb(dbInstance);
   console.log("[offline-db] setOfflineDb done, rows?", sqlDatabase.exec("SELECT COUNT(*) FROM passages")[0]?.values[0][0]);

@@ -11,7 +11,8 @@ let offlineDb: Db | null = null;
 
 export function setOfflineDb(db: Db | null): void {
   offlineDb = db;
-  console.log("[conn] setOfflineDb =>", db === null ? "null" : "SET");
+  const debug = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.KAOYAN_DEBUG;
+  if (debug) console.log("[conn] setOfflineDb =>", db === null ? "null" : "SET");
 }
 
 export function isOfflineDb(): boolean {

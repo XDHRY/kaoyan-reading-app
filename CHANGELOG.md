@@ -1,3 +1,19 @@
+## Unreleased — 精简 CLI · 离线数据修复 · 文档对齐
+
+- **新增精简 CLI**（`npm run cli`）：复用离线 caller + SQLite，支持体检、真题、判分、统计、五段式解析流水线、错题/生词/作文、备份导入、任意 tRPC 端点直调与 LLM 渠道调试；`--json` 机器可读，`--ephemeral`/`--readonly` 隔离。
+- **CLI 批量能力**：`practice batch` 支持 `--official` / `--answers-file` / `--dry-run`，一次跑完整库判分；`pipeline batch` 逐篇跑解析并汇总成功/失败，适合云电脑大规模调试。
+- **CLI 作文草稿全流程**：`essay draft-start/outline/write/write-all/revise-outline/revise-para/confirm-para/status/finish/remove` 与 `essay material-save/material-remove`，与 App 的接力写作共用同一状态机。
+- **CLI 管理台**：`admin overview/users/user/reset-password/reset-recovery/user-data/clear-user/delete-user/settings/set/clause/tickets/ticket-reply/notice/notice-remove`；删除与凭据重置强制 `--yes`。
+- **CLI 覆盖其余功能**：`generate create/list/show/practice`（AI 出题与判分）、`ticket list/show/create/reply/close/notices`（工单与公告）、`pref get/set`、`practice reveal/diff/diffs`（官方答案与 AI-官方差异分析）、`channel list/test/models/add-model/create/update/remove`（渠道全生命周期）、`prompt list/show/save`（提示词版本）、`retro for/create`（复盘定制卷）、`auth me/site-info/register/login/recovery-question/reset-password/change-password/change-recovery/update-profile/export-data/delete-account`（账号全流程）。
+- **浏览器回归跨平台**：`test-offline-browser.mjs` / `test-app-level.mjs` 自动探测 Linux/macOS/Windows 的 Chrome/Chromium，未安装时跳过而不是崩溃。
+- **CLI 端到端测试**：新增 `scripts/test-cli.mjs`（22 组断言，含批量判分、批量流水线与工单闭环）与 `npm run cli:test`，已接入 GitHub Actions。
+- **CLI LLM 路径测试**：新增 `scripts/test-cli-llm.mjs`（5 组，内置 OpenAI 兼容 mock 服务）：llm setup/test、generate 命题+判分、practice diff 缓存、essay 草稿全流程+批改、retro 定制卷，`npm run cli:test:llm` 已接入 CI，无需真实密钥。
+- **离线库数据修复（P0）**：修正 dump 转 SQL 时 `sqlUnescape` 的二次解码缺陷——JSON 文本里的 `\n` 曾被还原成裸换行，导致 2 条 `analyses.payload` 非法、离线管理台总览永久「载入中」；重建 `public/offline.db` 后 JSON 列全部可解析。
+- **文档对齐**：统一「SOP 六步法」与「五段式解析流水线」的表述；修正 API 前缀 `/api/trpc` 与端点数（公开 17 / 私有 105 / 管理 15）；更新设置路径为「API 节点 / 智能体模型绑定」。
+- **截图补齐**：新增学习档案、工单中心、提示词资产、管理台、错因概览、SOP 图谱 6 张真实界面截图，并更新功能导览。
+
+---
+
 ## v5.12.6 — 2026-12-17（安全加固 · 渠道 URL SSRF 边界）
 
 对应发布：`考研阅读助手 v5.12.6 —— 安全加固`

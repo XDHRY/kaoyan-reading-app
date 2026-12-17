@@ -19,7 +19,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const DIST = path.join(ROOT, "dist", "public");
 const WORK = path.join(ROOT, "scripts", ".tmp", "app-level");
-const CHROME = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+/** 按平台找 Chrome/Chromium；找不到就跳过，而不是崩溃。 */
+function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const candidates = [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+  ];
+  return candidates.find((p) => fs.existsSync(p)) ?? null;
+}
+const CHROME = findChrome();
 const APP_PORT = Number(process.env.PORT_APP || 8125);
 const CDP_PORT = Number(process.env.PORT_CDP || 9335);
 
@@ -152,9 +166,15 @@ async function launchChrome() {
     { stdio: ["ignore", "ignore", "pipe"] },
   );
   let chromeErr = "";
+  let spawnError = null;
   proc.stderr.on("data", (d) => (chromeErr += d.toString()));
+  proc.on("error", (e) => (spawnError = e));
   let page = null;
   for (let i = 0; i < 80; i++) {
+    if (spawnError) {
+      console.error(`无法启动 Chrome（${CHROME}）：${spawnError.message}`);
+      process.exit(1);
+    }
     try {
       const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
       page = targets.find((t) => t.type === "page");
@@ -164,13 +184,21 @@ async function launchChrome() {
   }
   if (!page) {
     console.error(`CDP 端口不可用。chrome stderr:\n${chromeErr.slice(0, 1200)}`);
-    try { execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"]); } catch {}
+    if (process.platform === "win32") {
+      try { execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"]); } catch {}
+    } else {
+      try { proc.kill("SIGKILL"); } catch {}
+    }
     process.exit(1);
   }
   return { proc, page };
 }
 
 async function main() {
+  if (!CHROME) {
+    console.log("[test-app-level] 未找到 Chrome/Chromium，跳过 app 级浏览器回归（可用 CHROME_PATH 指定）");
+    return;
+  }
   if (!fs.existsSync(path.join(DIST, "index.html"))) throw new Error(`dist/public 无 index.html: ${DIST}`);
   fs.rmSync(WORK, { recursive: true, force: true });
   prepare();
@@ -245,7 +273,11 @@ async function main() {
   assert(badConsole.length === 0, "无 TypeError 类 console.error", badConsole.slice(0, 3));
 
   cdp.close();
-  try { execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"]); } catch {}
+  if (process.platform === "win32") {
+    try { execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"]); } catch {}
+  } else {
+    try { proc.kill("SIGKILL"); } catch {}
+  }
   server.close();
   console.log(`\n[test-app-level] ${exitCode ? "FAILED" : "ALL PASS"}`);
   process.exit(exitCode);

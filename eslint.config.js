@@ -6,7 +6,15 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // Android 构建产物由 Gradle/Capacitor 生成，不属于项目源码；
+  // 本地跑过 android 构建后 `eslint .` 会扫到 native-bridge.js 等生成文件并报假红。
+  globalIgnores([
+    'dist',
+    'scripts/.tmp', // 测试/截图脚本的 esbuild 临时产物
+    'android/.gradle',
+    'android/**/build',
+    'android/capacitor-cordova-android-plugins',
+  ]),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

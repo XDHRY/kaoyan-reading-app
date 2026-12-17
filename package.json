@@ -18,7 +18,21 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "db:offline": "node scripts/build-offline-full.mjs",
+    "cli": "node scripts/kaoyan-cli.mjs",
+    "cli:build": "node scripts/build-cli.mjs",
+    "cli:test": "npm run cli:build && node scripts/test-cli.mjs",
+    "build:full": "npm run db:offline && npm run build && npm run cli:build",
+    "shots:cli": "node scripts/capture-cli-screenshot.mjs",
+    "cli:test:llm": "node scripts/test-cli-llm.mjs"
+  },
+  "bin": {
+    "kaoyan": "scripts/kaoyan-cli.mjs"
+  },
+  "engines": {
+    "node": ">=20",
+    "npm": ">=10"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.0",

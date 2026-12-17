@@ -53,6 +53,12 @@ jobs:
           test -s public/offline.db
           ls -lh public/offline.db
 
+      - name: CLI 构建与端到端测试
+        run: |
+          npm run cli:build
+          node scripts/test-cli.mjs
+          node scripts/test-cli-llm.mjs
+
       - name: 构建前端 + 后端
         run: npm run build
 

@@ -26,9 +26,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = process.cwd();
 
 /** 覆盖式环境变量，便于换 dump 重建 */
-const DUMP_PATH =
-  process.env.OFFLINE_DUMP_PATH ??
-  "E:/zhuomian/04-娱乐与创作/ky/release-v5.11.0/db-kaoyan_reading-20260809.sql.gz";
+// 默认指向仓库内相对路径；推荐直接跑 `npm run db:offline`（自动解压 dump.tar.gz 并转换）。
+const DUMP_PATH = process.env.OFFLINE_DUMP_PATH ?? path.join(ROOT, "db", "dump.sql.gz");
 const CORPUS_PATH = process.env.OFFLINE_CORPUS_PATH ?? path.join(ROOT, "db", "final_corpus.json");
 const OUT_PATH = process.env.OFFLINE_OUT_PATH ?? path.join(ROOT, "public", "offline.db");
 
@@ -194,16 +193,32 @@ function skipString(s: string, i: number): number {
   return i;
 }
 
-/** mysqldump 字符串字面量转义还原 */
+/** mysqldump 字符串字面量转义还原。
+ *  必须单次扫描：先替换 `\\` 再替换 `\n` 会把 JSON 里的 `\\n` 二次解码成裸换行，
+ *  破坏 payload 等 JSON 文本（线上表现为 drizzle JSON.parse 抛 control character）。 */
 function sqlUnescape(s: string): string {
-  return s
-    .replace(/\\(["'\\])/g, "$1")
-    .replace(/\\n/g, "\n")
-    .replace(/\\r/g, "\r")
-    .replace(/\\t/g, "\t")
-    .replace(/\\0/g, "\0")
-    .replace(/\\b/g, "\b")
-    .replace(/\\Z/g, "\x1a");
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== "\\") {
+      out += s[i];
+      continue;
+    }
+    const next = s[++i];
+    if (next === undefined) {
+      out += "\\";
+      break;
+    }
+    switch (next) {
+      case "0": out += "\0"; break;
+      case "b": out += "\b"; break;
+      case "n": out += "\n"; break;
+      case "r": out += "\r"; break;
+      case "t": out += "\t"; break;
+      case "Z": out += "\x1a"; break;
+      default: out += next; break;
+    }
+  }
+  return out;
 }
 
 interface DumpResult {
@@ -310,7 +325,13 @@ async function scanDump(gzPath: string, targets: string[]): Promise<Record<strin
 async function main() {
   console.log(`[build] 根目录: ${ROOT}`);
   console.log(`[build] dump: ${DUMP_PATH}`);
-  if (!fs.existsSync(DUMP_PATH)) throw new Error(`dump 不存在: ${DUMP_PATH}`);
+  if (!fs.existsSync(DUMP_PATH)) {
+    throw new Error(
+      `dump 不存在: ${DUMP_PATH}\n` +
+        "请先运行 npm run db:offline（自动解压 db/dump.tar.gz 并转换为 SQL），" +
+        "或用 OFFLINE_DUMP_PATH 指向已转换的 .sql.gz。",
+    );
+  }
   console.log(`[build] 语料: ${CORPUS_PATH}`);
   if (!fs.existsSync(CORPUS_PATH)) throw new Error(`final_corpus.json 不存在: ${CORPUS_PATH}`);
 

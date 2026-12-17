@@ -26,7 +26,25 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const TMP = path.join(ROOT, "scripts", ".tmp", "browser-test");
-const CHROME = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+/** 按平台找 Chrome/Chromium；找不到就跳过，而不是崩溃。 */
+function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const candidates = [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+  ];
+  return candidates.find((p) => fs.existsSync(p)) ?? null;
+}
+const CHROME = findChrome();
+if (!CHROME) {
+  console.log("[test-offline-browser] 未找到 Chrome/Chromium，跳过浏览器端回归（可用 CHROME_PATH 指定）");
+  process.exit(0);
+}
 const CDP_PORT = 9334;
 const APP_PORT = 8124;
 const DIST = path.join(ROOT, "dist", "public");
@@ -155,11 +173,18 @@ async function main() {
   ];
   const chrome = spawn(CHROME, chromeArgs, { stdio: ["ignore", "ignore", "pipe"] });
   let chromeErr = "";
+  let spawnError = null;
   chrome.stderr.on("data", (d) => (chromeErr += d.toString()));
+  chrome.on("error", (e) => (spawnError = e));
   chrome.on("exit", (code) => console.log(`[test-offline-browser] chrome exited code=${code}`));
 
   let page = null;
   for (let i = 0; i < 80; i++) {
+    if (spawnError) {
+      console.error(`[test-offline-browser] 无法启动 Chrome（${CHROME}）：${spawnError.message}`);
+      server.close();
+      process.exit(1);
+    }
     try {
       const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
       page = targets.find((t) => t.type === "page");
@@ -169,7 +194,11 @@ async function main() {
   }
   if (!page) {
     console.error(`[test-offline-browser] CDP 端口不可用。chrome stderr:\n${chromeErr.slice(0, 1500)}`);
-    try { execFileSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]); } catch {}
+    if (process.platform === "win32") {
+      try { execFileSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]); } catch {}
+    } else {
+      try { chrome.kill("SIGKILL"); } catch {}
+    }
     server.close();
     process.exit(1);
   }
@@ -232,9 +261,13 @@ async function main() {
   assert(exceptions.length === 0, "页面运行期零异常", exceptions.slice(0, 3));
 
   cdp.close();
-  try { execFileSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]); } catch {}
+  try { chrome.kill("SIGKILL"); } catch {}
+  if (process.platform === "win32") {
+    try { execFileSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]); } catch {}
+  }
   server.close();
   console.log(`\n[test-offline-browser] ${process.exitCode ? "FAILED" : "ALL PASS"}`);
+  process.exit(process.exitCode ?? 0);
 }
 
 main().catch((e) => {
