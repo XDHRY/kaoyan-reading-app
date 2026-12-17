@@ -186,17 +186,19 @@ PYTHONUTF8=1 PYTHONIOENCODING=utf-8 python verify_extra.py      # supplementary 
 
 Gates: `npm run check` (tsc) + `npm run lint` (eslint) + `npm run build` — all three must pass. LLM-dependent cases need real channel keys configured first; frontend smoke (`smoke_v5.py`) needs Playwright. Full details: [docs/测试指南.md](docs/测试指南.md); historical acceptance records in `verifier/runs/`.
 
-## Full Database Snapshot
+## Content Snapshot (Sanitized)
 
-`db/dump.tar.gz` is the full database snapshot shipped with this repo (30 tables, 2763 rows of content data, incl. AI-generated images; `__drizzle_migrations` is managed by bootstrap migrations itself and is not in the snapshot). Channel API keys and account passwords are redacted (`sk-REDACTED-*` placeholders) — reconfigure them in your own environment.
+`db/dump.tar.gz` contains **content tables only** — passage analyses, knowledge cards, method clauses, prompts and announcements. It contains **no users, sessions, credentials, personal records, channel URLs or API keys** (~0.6 MB). It powers offline builds and local demos; it is not a full backup of a live deployment.
 
 ```bash
 cp .env.example .env           # fill DATABASE_URL (empty DB)
 npm ci && npm run build
 NODE_ENV=production node dist/boot.js   # first start auto-creates tables (idempotent; Ctrl+C after service is up is fine)
 tar -xzf db/dump.tar.gz                 # extracts db/dump_parts/ shards
-node scripts_restore_dump.mjs           # imports full data (append mode; run against an empty DB; ISO times auto-converted to MySQL format)
+node scripts_restore_dump.mjs           # imports content data (append mode; run against an empty DB)
 ```
+
+To back up your own deployment, use "Profile → Export data" or `node scripts_export_dump.mjs`, and **never commit the output**.
 
 ## Versions & Rollback
 
@@ -206,6 +208,6 @@ node scripts_restore_dump.mjs           # imports full data (append mode; run ag
 ## Data & Copyright Notice
 
 - **Exam corpus**: the real-exam passages and question bank in this repo are **for personal study/research only**. Any commercial use or redistribution is prohibited; copyright of the exam materials belongs to their original owners.
-- **Database snapshot** (`db/dump.tar.gz`): contains sanitized demo data (credentials redacted, channel keys as `sk-REDACTED-*` placeholders) for demonstration and development testing only — **no real user privacy data**.
+- **Content snapshot** (`db/dump.tar.gz`): sanitized content only — **no users, sessions, passwords, personal records or channel keys**.
 - **Channel keys**: API keys are never shipped with the code, images, or standard APK builds; configure your own under "Settings → Channel Management" after deployment.
 - Code is licensed under [LICENSE](LICENSE) (MIT); **data & corpus are NOT covered by the code license** and are subject to the terms above.

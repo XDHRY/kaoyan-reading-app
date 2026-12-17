@@ -246,8 +246,9 @@ test("ticket 创建 / 列表 / 追问 / 关闭", () => {
 
 test("channel / prompt / retro 查询与提示词保存", () => {
   const channels = runJson(["channel", "list"]);
-  assert.ok(channels.length >= 1);
-  assert.match(String(channels[0].apiKey), /\*\*\*\*/);
+  assert.ok(Array.isArray(channels));
+  // 公开版不预置渠道；有渠道时必须只返回掩码
+  if (channels.length > 0) assert.match(String(channels[0].apiKey), /\*\*\*\*/);
   const prompts = runJson(["prompt", "list"]);
   assert.ok(prompts.length >= 1);
   const role = prompts[0].agentRole;

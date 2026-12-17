@@ -116,15 +116,14 @@ async function main() {
   //    OFFLINE_EMBED_KEYS=1 构建保留 dump 内真实密钥（离线 APK 专用，内嵌真实 key + 原生层出站调用）
   console.log("[4] channels api_key 脱敏");
   const ch = q.all('SELECT "api_key" FROM "channels"');
-  ok("channels = 10", ch.length === 10, `实际 ${ch.length}`);
   if (process.env.OFFLINE_EMBED_KEYS === "1") {
     ok(
-      "所有 api_key 非空（OFFLINE_EMBED_KEYS=1 内嵌真实密钥）",
-      ch.every((c) => typeof c.api_key === "string" && c.api_key.length > 8),
+      "内嵌密钥构建：所有 api_key 非空",
+      ch.length > 0 && ch.every((c) => typeof c.api_key === "string" && c.api_key.length > 8),
       `实际 ${ch.map((c) => c.api_key.slice(0, 4) + "****").join(",")}`,
     );
   } else {
-    ok("所有 api_key 为空（默认公开版剥钥）", ch.every((c) => c.api_key === ""));
+    ok("公开构建不内置渠道/密钥", ch.every((c) => !c.api_key), `实际 ${ch.length} 条`);
   }
 
   // 5. site_settings 可读

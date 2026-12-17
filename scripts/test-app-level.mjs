@@ -252,7 +252,7 @@ async function main() {
   const practice = await visit("practice/1", "P0 崩溃页-练习", ["arts criticism", "It is indicated", "A."]);
   assert(practice.hit.length > 0, "/practice/1 渲染出题目内容（含选项）", { markers: practice.hit });
 
-  const settings = await visit("settings", "P0 崩溃页-设置", ["MMKG 中转站", "gpt-5", "模型"]);
+  const settings = await visit("settings", "P0 崩溃页-设置", ["设置中心", "CHANNELS", "模型"]);
   assert(settings.hit.length > 0, "/settings 渲染出通道/模型内容", { markers: settings.hit });
 
   await sleep(800);

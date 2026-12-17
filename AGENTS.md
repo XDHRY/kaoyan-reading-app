@@ -2,7 +2,6 @@
 
 > 本文件是给 AI 编码助手与新人开发者看的项目指南。修改代码前请先读这里,遵循既有约定,保持「纸上功夫」的一致性。
 
-> **外部协作通知（2026-08-12）：存在一份 [SU_COLLAB.md](SU_COLLAB.md)** —— 先生的主助手「素（ZCode/OpenClaw）」被派遣参与本项目协作。主会话请读取该文件了解协作协议与对接方式（素无法进入本会话上下文，只能通过该文件与本会话交换信息）。
 
 ## 项目是什么
 
@@ -84,7 +83,7 @@ npm run db:generate  # drizzle-kit generate(改 schema.ts 后)
 
 - 首次启动自动:建表(幂等迁移)→ 种子数据(SOP 条款/真题语料/预置渠道)→ 管理员账号(`ADMIN_PASSWORD` 可覆盖,否则打印一次随机密码)。
 - `db/migrations/` 追加式,绝不修改已应用的历史迁移;需要新变更就生成新迁移文件。
-- 全量数据快照 `db/dump.tar.gz`(脱敏)可用于还原,见 README「完整数据库快照」章节与 `scripts_restore_dump.mjs`。
+- 内容快照 `db/dump.tar.gz`（仅内容表，不含用户/会话/密钥）可用于还原，见 README「内容快照」章节与 `scripts_restore_dump.mjs`。
 
 ## 测试与验收
 

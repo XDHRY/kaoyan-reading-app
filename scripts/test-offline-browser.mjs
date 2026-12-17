@@ -256,7 +256,12 @@ async function main() {
   assert(!!f.selectFixed && f.selectFixed.allOptionsIsArray === true, "select: 全部行 options 均为数组", f.selectFixed);
   assert(!!f.relationalFixed && f.relationalFixed.firstOptionsIsArray === true, "relational: findMany options 为数组", f.relationalFixed);
   assert(!!f.passageSelectFixed && f.passageSelectFixed.paragraphsIsArray === true, "select: passages.paragraphs 为数组", f.passageSelectFixed);
-  assert(!!f.channelsSelectFixed && f.channelsSelectFixed.modelsIsArray === true, "select: channels.models 为数组（settings 路径）", f.channelsSelectFixed);
+  assert(
+    !!f.channelsSelectFixed &&
+      (f.channelsSelectFixed.modelsIsArray === true || f.channelsSelectFixed.count === 0),
+    "select: channels.models 为数组（无渠道时允许 0 条）",
+    f.channelsSelectFixed,
+  );
   assert(!!f.returningIdFixed && f.returningIdFixed.isNumber === true && f.returningIdFixed.roundTripFound === true, "$returningId 返回数值主键且查回命中（浏览器端）", f.returningIdFixed);
   assert(exceptions.length === 0, "页面运行期零异常", exceptions.slice(0, 3));
 

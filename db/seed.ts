@@ -5,7 +5,7 @@
 import "dotenv/config";
 import { getDb } from "../api/queries/connection";
 import { knowledgeCards, channels, bindings } from "./schema";
-import { eq, and, isNull, inArray } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 
 type Card = {
   nodeId: string;
@@ -270,91 +270,81 @@ export async function seedKnowledgeAndChannels() {
   }
   console.log(`知识库：${CARDS.length} 张知识卡已入库`);
 
-  // 预置渠道（幂等）
-  const existing = await db.query.channels.findFirst({ where: eq(channels.baseUrl, "https://code.mmkg.cloud") });
-  let chatChannelId: number;
-  let imageChannelId: number;
-  if (existing) {
-    chatChannelId = existing.id;
-    const img = await db.query.channels.findFirst({ where: eq(channels.name, "MMKG 中转站·绘图") });
-    imageChannelId = img?.id ?? chatChannelId;
-    console.log("预置渠道已存在，跳过创建");
+  // 预置渠道（可选）：公开仓库不内置任何第三方中转站地址或密钥。
+  // 私有部署可注入一个 OpenAI 兼容渠道：
+  //   SEED_CHANNEL_BASE_URL=https://api.example.com/v1
+  //   SEED_CHANNEL_API_KEY=sk-...
+  //   SEED_CHANNEL_MODEL=gpt-4o-mini（可选）
+  //   SEED_IMAGE_CHANNEL_MODEL=gpt-image-1（可选；不设则不建绘图渠道）
+  const seedBase = process.env.SEED_CHANNEL_BASE_URL?.trim();
+  const seedKey = process.env.SEED_CHANNEL_API_KEY?.trim();
+  if (!seedBase || !seedKey) {
+    console.log("预置渠道：未配置（跳过；请在「设置 → API 节点」添加自己的渠道）");
   } else {
-    const [{ id: cid }] = await db
-      .insert(channels)
-      .values({
-        name: "MMKG 中转站·对话",
-        kind: "chat",
-        protocol: "openai",
-        baseUrl: "https://code.mmkg.cloud",
-        apiKey: process.env.MMKG_API_KEY ?? "REPLACE_WITH_YOUR_KEY",
-        models: [
-          "gpt-5.5", "gpt-5.5-low", "gpt-5.5-medium", "gpt-5.5-high", "gpt-5.5-xhigh",
-          "gpt-5.6-luna", "gpt-5.6-luna-low", "gpt-5.6-luna-medium", "gpt-5.6-luna-high", "gpt-5.6-luna-xhigh",
-          "gpt-5.6-sol", "gpt-5.6-sol-low", "gpt-5.6-sol-medium", "gpt-5.6-sol-high", "gpt-5.6-sol-xhigh",
-          "gpt-5.6-terra", "gpt-5.6-terra-low", "gpt-5.6-terra-medium", "gpt-5.6-terra-high", "gpt-5.6-terra-xhigh",
-        ],
-        isDefault: true,
-      })
-      .$returningId();
-    chatChannelId = cid;
-    const [{ id: iid }] = await db
-      .insert(channels)
-      .values({
-        name: "MMKG 中转站·绘图",
-        kind: "image",
-        protocol: "openai",
-        baseUrl: "https://code.mmkg.cloud",
-        apiKey: process.env.MMKG_API_KEY ?? "REPLACE_WITH_YOUR_KEY",
-        models: ["gpt-image-1", "gpt-image-1.5", "gpt-image-2"],
-        isDefault: true,
-      })
-      .$returningId();
-    imageChannelId = iid;
-    console.log("预置渠道已创建");
-  }
+    const chatModel = process.env.SEED_CHANNEL_MODEL?.trim() || "gpt-4o-mini";
+    const imageModel = process.env.SEED_IMAGE_CHANNEL_MODEL?.trim();
+    const existing = await db.query.channels.findFirst({ where: eq(channels.baseUrl, seedBase) });
+    const chatChannelId = existing
+      ? existing.id
+      : (
+          await db
+            .insert(channels)
+            .values({
+              name: "环境变量预置渠道",
+              kind: "chat",
+              protocol: "openai",
+              baseUrl: seedBase,
+              apiKey: seedKey,
+              models: [chatModel],
+              isDefault: true,
+            })
+            .$returningId()
+        )[0].id;
 
-  // 默认绑定（真幂等：每角色全局仅一条，已存在则更新为当前推荐模型）
-  // 模型一律用基础档（gpt-5.6-luna/sol/terra/gpt-5.5）：MMKG 的推理档位变体
-  // （-low/-medium/-high/-xhigh）上游长期 503，不可用，绝不绑定。
-  const defaultBindings = [
-    { role: "default_chat", channelId: chatChannelId, model: "gpt-5.5" },
-    { role: "default_image", channelId: imageChannelId, model: "gpt-image-2" },
-    { role: "agent_structure", channelId: chatChannelId, model: "gpt-5.6-sol" },
-    { role: "agent_question", channelId: chatChannelId, model: "gpt-5.6-luna" },
-    { role: "agent_locator", channelId: chatChannelId, model: "gpt-5.6-sol" },
-    { role: "agent_solver", channelId: chatChannelId, model: "gpt-5.6-terra" },
-    { role: "agent_reviewer", channelId: chatChannelId, model: "gpt-5.6-luna" },
-    { role: "agent_generator", channelId: chatChannelId, model: "gpt-5.6-sol" },
-    // v5 新角色（差异分析/错因诊断/备考建议/作文三件套）：一律基础档
-    { role: "agent_diff", channelId: chatChannelId, model: "gpt-5.6-luna" },
-    { role: "agent_analyst", channelId: chatChannelId, model: "gpt-5.6-sol" },
-    { role: "agent_advisor", channelId: chatChannelId, model: "gpt-5.6-luna" },
-    { role: "essay_outliner", channelId: chatChannelId, model: "gpt-5.6-sol" },
-    { role: "essay_drafter", channelId: chatChannelId, model: "gpt-5.6-sol" },
-    { role: "essay_reviewer", channelId: chatChannelId, model: "gpt-5.6-luna" },
-  ];
-  for (const b of defaultBindings) {
-    // 该角色全部全局绑定行：旧版本 onDuplicateKeyUpdate 无唯一键，部署一次重复 50 行，
-    // 这里顺手自愈——保留一行并更新为推荐模型，其余重复行删除。
+    // 只绑定 default_chat：其余角色由 resolveBinding 按「类型默认」自动回落到它。
     const rows = await db
       .select({ id: bindings.id })
       .from(bindings)
-      .where(and(eq(bindings.role, b.role), isNull(bindings.userId)))
+      .where(and(eq(bindings.role, "default_chat"), isNull(bindings.userId)))
       .orderBy(bindings.id);
     if (rows.length > 0) {
-      const keep = rows[0].id;
-      await db.update(bindings).set({ channelId: b.channelId, model: b.model }).where(eq(bindings.id, keep));
-      const dupes = rows.slice(1).map((r) => r.id);
-      if (dupes.length > 0) {
-        await db.delete(bindings).where(inArray(bindings.id, dupes));
-        console.log(`绑定自愈：${b.role} 清理重复行 ${dupes.length} 条`);
-      }
+      await db.update(bindings).set({ channelId: chatChannelId, model: chatModel }).where(eq(bindings.id, rows[0].id));
     } else {
-      await db.insert(bindings).values(b);
+      await db.insert(bindings).values({ role: "default_chat", channelId: chatChannelId, model: chatModel });
     }
+
+    if (imageModel) {
+      const img = await db.query.channels.findFirst({
+        where: and(eq(channels.baseUrl, seedBase), eq(channels.kind, "image")),
+      });
+      const imageChannelId = img
+        ? img.id
+        : (
+            await db
+              .insert(channels)
+              .values({
+                name: "环境变量预置渠道·绘图",
+                kind: "image",
+                protocol: "openai",
+                baseUrl: seedBase,
+                apiKey: seedKey,
+                models: [imageModel],
+              })
+              .$returningId()
+          )[0].id;
+      const imgRows = await db
+        .select({ id: bindings.id })
+        .from(bindings)
+        .where(and(eq(bindings.role, "default_image"), isNull(bindings.userId)))
+        .orderBy(bindings.id);
+      if (imgRows.length > 0) {
+        await db.update(bindings).set({ channelId: imageChannelId, model: imageModel }).where(eq(bindings.id, imgRows[0].id));
+      } else {
+        await db.insert(bindings).values({ role: "default_image", channelId: imageChannelId, model: imageModel });
+      }
+    }
+    console.log(`预置渠道：已配置（${seedBase}）`);
   }
-  console.log(`默认绑定：${defaultBindings.length} 条已设置（幂等）`);
 
   console.log("种子数据完成 ✅");
 }

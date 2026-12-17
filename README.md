@@ -269,17 +269,19 @@ PYTHONUTF8=1 PYTHONIOENCODING=utf-8 python verify_extra.py      # 补充验收 4
 
 门禁：`npm run check`（tsc）+ `npm run lint`（eslint）+ `npm run build` 三绿。LLM 依赖用例需先配置真实渠道密钥；前端冒烟（`smoke_v5.py`）需 Playwright。完整说明见 [docs/测试指南.md](docs/测试指南.md)，历史验收记录见 `verifier/runs/`。
 
-## 完整数据库快照
+## 内容快照（脱敏）
 
-`db/dump.tar.gz` 是本仓库配套的全量数据库快照（30 张表、2763 行全部内容数据，含 AI 生成配图；`__drizzle_migrations` 由自举迁移自身管理，不在快照内）。渠道 API key 与账号口令已脱敏（`sk-REDACTED-*` 占位），在自己环境重新配置即可。
+`db/dump.tar.gz` 是随仓库提供的内容快照：只保留真题解析、知识卡、方法条款、提示词、公告等内容表，**已剔除用户、会话、错题、作文、生词等一切个人数据，也不含任何渠道地址或密钥**（约 0.6 MB）。它用于离线库构建与本地演示，不能当作线上库的完整备份。
 
 ```bash
 cp .env.example .env           # 填好 DATABASE_URL（空库）
 npm ci && npm run build
 NODE_ENV=production node dist/boot.js   # 首次启动自动建表（迁移幂等，起服务后 Ctrl+C 亦可）
 tar -xzf db/dump.tar.gz                 # 解出 db/dump_parts/ 分片
-node scripts_restore_dump.mjs           # 导入全量数据（追加模式，只对空库执行；ISO 时间自动转 MySQL 格式）
+node scripts_restore_dump.mjs           # 导入内容数据（追加模式，只对空库执行）
 ```
+
+如需备份自己的部署，请使用应用内「个人中心 → 导出数据」或 `node scripts_export_dump.mjs`，产物**不要提交到仓库**。
 
 ## 版本与回退
 
@@ -289,6 +291,6 @@ node scripts_restore_dump.mjs           # 导入全量数据（追加模式，�
 ## 数据与版权声明
 
 - **真题语料**：本仓库内置的真题与题库数据**仅供个人学习研究使用**，禁止任何形式的商业使用与再分发；真题版权归原始版权方所有。
-- **数据库快照**（`db/dump.tar.gz`）：含脱敏后的示例数据（账号口令已脱敏，渠道密钥为 `sk-REDACTED-*` 占位），仅用于功能演示与开发测试，**不包含任何真实用户隐私**。
+- **内容快照**（`db/dump.tar.gz`）：仅含脱敏后的内容数据（真题解析/知识卡/条款/提示词），**不含用户、会话、口令或渠道密钥**。
 - **渠道密钥**：API 密钥不会随代码、镜像或标准版 APK 发布；部署后请在「设置 → API 节点」自行配置。
 - 仓库代码以 [LICENSE](LICENSE)（MIT）授权；**数据与语料不随代码许可分发**，用途以上述条款为准。

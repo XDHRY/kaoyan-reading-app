@@ -378,7 +378,7 @@ ${color.dim("示例")}
   npm run cli -- pipeline batch --ids 1-5 --no-llm --json
   npm run cli -- generate create --topic "AI 与教育" --difficulty medium
   npm run cli -- ticket create --title "题目反馈" --content "..." --kind bug
-  npm run cli -- llm setup --base http://127.0.0.1:8317/v1 --key sk-xxx --model grok-4.6
+  npm run cli -- llm setup --base https://api.example.com/v1 --key sk-xxx --model gpt-4o-mini
   npm run cli -- call passage.list --json
 `);
 }

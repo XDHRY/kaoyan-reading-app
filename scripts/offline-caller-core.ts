@@ -87,9 +87,9 @@ async function main(): Promise<void> {
   );
   const selCh = await drizzleDb.select().from(channels);
   ok(
-    "db.select().from(channels) models 为数组（settings 路径）",
-    selCh.length > 0 && selCh.every((c) => Array.isArray(c.models)),
-    `实际 ${selCh.map((c) => typeof c.models).join(",")}`,
+    "db.select().from(channels) models 为数组（无渠道时允许 0 条）",
+    selCh.every((c) => Array.isArray(c.models)),
+    `实际 ${selCh.length} 条`,
   );
 
   const kList = await caller.knowledge.list();

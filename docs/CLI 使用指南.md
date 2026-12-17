@@ -290,7 +290,7 @@ npm run cli -- export backup --out ./backup.json
 npm run cli -- export import ./backup.json                 # 默认预演
 npm run cli -- export import ./backup.json --apply         # 真正写入
 
-npm run cli -- llm setup --base http://127.0.0.1:8317/v1 --key sk-xxx --model grok-4.6
+npm run cli -- llm setup --base https://api.example.com/v1 --key sk-xxx --model gpt-4o-mini
 npm run cli -- llm test
 npm run cli -- llm models
 npm run cli -- llm route
@@ -329,8 +329,8 @@ npm run cli -- channel test <id> [--model gpt-5.5]
 npm run cli -- channel test-image --confirm          # 实际出图试跑（消耗绘图额度）
 npm run cli -- channel models <id>                 # 拉取并回写模型列表
 npm run cli -- channel add-model <id> <model>
-npm run cli -- channel create --name "本地中转" --base http://127.0.0.1:8317/v1 --key sk-xxx \
-  --kind chat --protocol openai --models grok-4.6,grok-4.7 --default
+npm run cli -- channel create --name "本地中转" --base https://api.example.com/v1 --key sk-xxx \
+  --kind chat --protocol openai --models gpt-4o-mini,gpt-4o --default
 npm run cli -- channel update <id> --models a,b --disable
 npm run cli -- channel remove <id> --yes
 
@@ -381,9 +381,9 @@ npm run cli -- user list                           # 公开用户列表（ID / �
 优先级：**命令行参数 > 环境变量 > `~/.kaoyan-cli/config.json`**。
 
 ```bash
-export KAOYAN_LLM_BASE_URL=http://127.0.0.1:8317/v1
+export KAOYAN_LLM_BASE_URL=https://api.example.com/v1
 export KAOYAN_LLM_API_KEY=sk-xxx
-export KAOYAN_LLM_MODEL=grok-4.6
+export KAOYAN_LLM_MODEL=gpt-4o-mini
 # 可选：KAOYAN_LLM_IMAGE_MODEL、KAOYAN_LLM_PROTOCOL=openai|anthropic、KAOYAN_LLM_EFFORT
 npm run cli -- doctor --check-llm
 ```
