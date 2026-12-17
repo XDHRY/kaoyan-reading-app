@@ -5,6 +5,9 @@
  * key 只在服务端使用，永不回传前端明文
  */
 import type { Channel, ChannelConfig } from "@db/schema";
+// 原生平台（APK WebView）出站请求改走 CapacitorHttp 原生网络层（Android/iOS 系统网络栈，
+// 不经 WebView 的 XMLHttpRequest/fetch，天然无 CORS 预检问题）；Web/Node 保持原生 fetch 零变化。
+import { Capacitor, CapacitorHttp, type HttpOptions } from "@capacitor/core";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -41,11 +44,54 @@ function cfg(channel: Channel): ChannelConfig {
 /** 模型名自带档位（如 gpt-5.6-terra-xhigh）时不再注入 reasoning_effort */
 const TIER_SUFFIX = /-(none|low|medium|high|xhigh|max)$/i;
 
+/** 是否运行在 Capacitor 原生壳内（APK）。浏览器/Node 恒为 false，走原生 fetch */
+function isNativePlatform(): boolean {
+  try {
+    return typeof Capacitor !== "undefined" && Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * CapacitorHttp 响应适配：原生层已按 content-type 解析出 data（字符串或对象），
+ * 这里包一层与 fetch Response 兼容的最小面（ok/status/statusText/headers/json/text），
+ * 下游 fetchWithRetry 的调用代码零改动。
+ * body 统一传 JSON 字符串并显式带 Content-Type（原生层 data 仅支持 string/JSON）。
+ */
+async function nativeFetchOnce(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const opts: HttpOptions = {
+    url,
+    method: (init.method ?? "GET").toUpperCase(),
+    headers: (init.headers as Record<string, string> | undefined) ?? {},
+    connectTimeout: timeoutMs,
+    readTimeout: timeoutMs,
+    // SSRF：禁止原生网络层自动跟随到未重新校验的目标。
+    disableRedirects: true,
+  };
+  if (init.body != null) {
+    opts.data = typeof init.body === "string" ? init.body : JSON.stringify(init.body);
+  }
+  const res = await CapacitorHttp.request(opts);
+  const headers = new Headers(res.headers ?? {});
+  return {
+    ok: res.status >= 200 && res.status < 300,
+    status: res.status,
+    statusText: String(res.status),
+    headers,
+    json: async () => (typeof res.data === "string" ? JSON.parse(res.data) : res.data),
+    text: async () => (typeof res.data === "string" ? res.data : JSON.stringify(res.data)),
+  } as unknown as Response;
+}
+
 async function fetchOnce(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  // 原生平台：CapacitorHttp 自带 connect/read 超时，无需 AbortController
+  if (isNativePlatform()) return nativeFetchOnce(url, init, timeoutMs);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    // SSRF：初始渠道 URL 已校验；禁止自动跟随 30x 到内网/回环地址。
+    return await fetch(url, { ...init, redirect: "error", signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -129,7 +175,12 @@ async function callOpenAi(
     },
     body: JSON.stringify(body),
   }, channel);
-  const data: any = await res.json().catch(() => ({}));
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string };
+    choices?: { message?: { content?: string } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    model?: string;
+  };
   if (!res.ok) {
     throw new Error(`OpenAI 协议调用失败 (${res.status}): ${data?.error?.message ?? JSON.stringify(data).slice(0, 300)}`);
   }
@@ -183,7 +234,12 @@ async function callAnthropic(
     },
     body: JSON.stringify(body),
   }, channel);
-  const data: any = await res.json().catch(() => ({}));
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string };
+    content?: { type: string; text: string }[];
+    usage?: { input_tokens?: number; output_tokens?: number };
+    model?: string;
+  };
   if (!res.ok) {
     throw new Error(`Anthropic 协议调用失败 (${res.status}): ${data?.error?.message ?? JSON.stringify(data).slice(0, 300)}`);
   }
@@ -211,49 +267,67 @@ export async function callImage(
   if (channel.protocol === "anthropic") {
     throw new Error("Anthropic 协议渠道不支持绘图，请选择 OpenAI 协议的绘图渠道");
   }
-  const res = await fetchWithRetry(`${trimBase(channel.baseUrl)}/v1/images/generations`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${channel.apiKey}`,
-      "Content-Type": "application/json",
-      "User-Agent": BROWSER_UA,
-    },
-    body: JSON.stringify({
-      model,
-      prompt,
-      size: opts.size ?? "1024x1024",
-      ...(opts.quality ? { quality: opts.quality } : {}),
-    }),
-  }, channel);
-  const data: any = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw new Error(`绘图调用失败 (${res.status}): ${data?.error?.message ?? JSON.stringify(data ?? {}).slice(0, 300)}`);
-  }
-  // OpenAI images/generations 契约：data 必须是非空数组，首项至少含 b64_json 或合法 URL。
-  // 中转站可能 HTTP 200 但 data=[]；绝不能再静默返回 {b64:undefined,url:undefined}。
-  if (!data || !Array.isArray(data.data) || !data.data.length || typeof data.data[0] !== "object" || data.data[0] === null) {
-    const summary = {
-      topKeys: data && typeof data === "object" ? Object.keys(data).slice(0, 12) : [],
-      dataType: Array.isArray(data?.data) ? `array(${data.data.length})` : typeof data?.data,
-      error: typeof data?.error?.message === "string" ? data.error.message.slice(0, 160) : undefined,
+  const url = `${trimBase(channel.baseUrl)}/v1/images/generations`;
+  const headers = {
+    Authorization: `Bearer ${channel.apiKey}`,
+    "Content-Type": "application/json",
+    "User-Agent": BROWSER_UA,
+  };
+  const body = JSON.stringify({
+    model,
+    prompt,
+    size: opts.size ?? "1024x1024",
+    ...(opts.quality ? { quality: opts.quality } : {}),
+  });
+  // 中转站/网关偶发 502/503（如 likex.me 反代故障）：3s 后重试一次，并给出可操作提示；
+  // 其余错误（鉴权/风控 4xx 等）直接抛出，不重试。
+  let lastStatus = 0;
+  let lastMsg = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const res = await fetchWithRetry(url, { method: "POST", headers, body }, channel);
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string };
+      data?: { b64_json?: string; url?: string }[];
     };
-    throw new Error(`绘图接口未返回图片：${JSON.stringify(summary)}`);
-  }
-  const item = data.data[0] as { b64_json?: unknown; url?: unknown };
-  const b64 = typeof item.b64_json === "string" && item.b64_json.trim() ? item.b64_json.trim() : undefined;
-  let url: string | undefined;
-  if (typeof item.url === "string" && item.url.trim()) {
-    try {
-      const parsed = new URL(item.url);
-      if (parsed.protocol === "https:" || parsed.protocol === "http:") url = parsed.toString();
-    } catch {
-      // 下方统一报“未返回图片”，不泄漏完整异常或内部地址。
+    if (res.ok) {
+      // OpenAI images/generations 契约：data 必须是非空数组，首项至少含 b64_json 或合法 URL。
+      // 中转站可能 HTTP 200 但 data=[]；绝不能再静默返回 {b64:undefined,url:undefined}。
+      const payload = data as { data?: unknown; error?: { message?: string } };
+      const arr = payload?.data;
+      if (!Array.isArray(arr) || arr.length === 0 || typeof arr[0] !== "object" || arr[0] === null) {
+        const summary = {
+          topKeys: data && typeof data === "object" ? Object.keys(data).slice(0, 12) : [],
+          dataType: Array.isArray(arr) ? `array(${arr.length})` : typeof arr,
+          error: typeof payload?.error?.message === "string" ? payload.error.message.slice(0, 160) : undefined,
+        };
+        throw new Error(`绘图接口未返回图片：${JSON.stringify(summary)}`);
+      }
+      const item = arr[0] as { b64_json?: unknown; url?: unknown };
+      const b64 = typeof item.b64_json === "string" && item.b64_json.trim() ? item.b64_json.trim() : undefined;
+      let imageUrl: string | undefined;
+      if (typeof item.url === "string" && item.url.trim()) {
+        try {
+          const parsed = new URL(item.url);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") imageUrl = parsed.toString();
+        } catch {
+          // 非法 URL 统一走下方“未返回图片”，不泄漏内部异常。
+        }
+      }
+      if (!b64 && !imageUrl) {
+        throw new Error(`绘图接口未返回图片：首项字段为 ${Object.keys(item).join(",") || "（空）"}，缺少有效 b64_json/url`);
+      }
+      return { b64, url: imageUrl };
     }
+    lastStatus = res.status;
+    lastMsg = data?.error?.message ?? JSON.stringify(data).slice(0, 300);
+    if (res.status !== 502 && res.status !== 503) break;
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 3000));
   }
-  if (!b64 && !url) {
-    throw new Error(`绘图接口未返回图片：首项字段为 ${Object.keys(item).join(",") || "（空）"}，缺少有效 b64_json/url`);
-  }
-  return { b64, url };
+  throw new Error(
+    lastStatus === 502 || lastStatus === 503
+      ? "绘图服务暂时不可用（中转站网关 502/503，可能正在维护），请稍后重试"
+      : `绘图调用失败 (${lastStatus}): ${lastMsg}`,
+  );
 }
 
 /** 拉取渠道模型列表 */
@@ -263,15 +337,11 @@ export async function listModels(channel: Pick<Channel, "baseUrl" | "apiKey" | "
     channel.protocol === "anthropic"
       ? { "x-api-key": channel.apiKey, "anthropic-version": "2023-06-01", "User-Agent": BROWSER_UA }
       : { Authorization: `Bearer ${channel.apiKey}`, "User-Agent": BROWSER_UA };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60_000);
-  let res: Response;
-  try {
-    res = await fetch(`${base}/v1/models`, { headers, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-  const data: any = await res.json().catch(() => ({}));
+  const res = await fetchOnce(`${base}/v1/models`, { method: "GET", headers }, 60_000);
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string };
+    data?: { id?: string }[];
+  };
   if (!res.ok) {
     throw new Error(`拉取模型列表失败 (${res.status}): ${data?.error?.message ?? res.statusText}`);
   }
@@ -280,7 +350,10 @@ export async function listModels(channel: Pick<Channel, "baseUrl" | "apiKey" | "
 }
 
 /** 渠道连通性测试：发一条最小请求 */
-export async function testChannel(channel: Channel, model?: string): Promise<{ ok: boolean; partial?: boolean; detail: string }> {
+export async function testChannel(
+  channel: Channel,
+  model?: string,
+): Promise<{ ok: boolean; partial?: boolean; detail: string }> {
   const useModel = model ?? channel.models[0];
   if (!useModel) return { ok: false, detail: "该渠道尚无可用模型，请先拉取模型列表或手动添加" };
   try {

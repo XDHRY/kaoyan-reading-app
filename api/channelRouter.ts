@@ -8,35 +8,25 @@ import { channels, bindings, type Channel, type ChannelConfig } from "@db/schema
 import { BINDING_ROLES } from "@contracts/constants";
 import { callChat, callImage, listModels, testChannel, filterModelsByKind } from "./llm/client";
 import { materializeAssocImage } from "./lib/assocImageStore";
+import { assertSafeBaseUrl, maskApiKey } from "./lib/channelPolicy";
 
-/** key 脱敏：只回前端掩码 */
-function mask(key: string): string {
-  if (key.length <= 8) return "****";
-  return `${key.slice(0, 3)}****${key.slice(-4)}`;
-}
-
+/** key 脱敏：只回前端掩码（实现收口在 lib/channelPolicy，带单测） */
 function toSafe<T extends { apiKey: string }>(c: T) {
-  return { ...c, apiKey: mask(c.apiKey) };
+  return { ...c, apiKey: maskApiKey(c.apiKey) };
 }
 
 const isAdmin = (ctx: TrpcContext) => ctx.user?.role === "admin";
 
-/** SSRF 防护：渠道地址必须 https，且不得指向内网/回环地址 */
-function assertSafeBaseUrl(url: string) {
-  let u: URL;
+/** SSRF 防护：策略在 lib/channelPolicy（覆盖 IPv4/IPv6/URL 凭证），对外仍以 TRPCError 暴露 */
+function assertSafeChannelUrl(url: string) {
   try {
-    u = new URL(url);
-  } catch {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "渠道地址不是合法 URL" });
-  }
-  if (u.protocol !== "https:") throw new TRPCError({ code: "BAD_REQUEST", message: "渠道地址必须使用 https（防明文泄钥）" });
-  const h = u.hostname.toLowerCase();
-  if (
-    h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") ||
-    /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === "::1" || h.startsWith("fe80:")
-  ) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "渠道地址不允许指向内网或回环地址" });
+    assertSafeBaseUrl(url);
+  } catch (e) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: e instanceof Error ? e.message : "渠道地址不合法",
+      cause: e,
+    });
   }
 }
 
@@ -77,11 +67,11 @@ export const channelRouter = createRouter({
   create: privateQuery
     .input(
       z.object({
-        name: z.string().min(1).max(64),
+        name: z.string().trim().min(1).max(64),
         kind: z.enum(["chat", "image"]),
         protocol: z.enum(["openai", "anthropic"]),
         baseUrl: z.string().url(),
-        apiKey: z.string().min(1),
+        apiKey: z.string().trim().min(1),
         models: z.array(z.string()).default([]),
         reasoningEffort: effortEnum.nullable().optional(),
         config: configSchema.nullable().optional(),
@@ -94,7 +84,7 @@ export const channelRouter = createRouter({
       const userId = ctx.user.id ? (input.personal ? ctx.user.id : null) : null;
       if (input.personal && !userId) throw new Error("请先登录再添加个人节点");
       if (!input.personal && !isAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "全站节点仅管理员可管理" });
-      assertSafeBaseUrl(input.baseUrl);
+      assertSafeChannelUrl(input.baseUrl);
       if (input.isDefault && !userId) {
         await db.update(channels).set({ isDefault: false }).where(eq(channels.kind, input.kind));
       }
@@ -114,7 +104,7 @@ export const channelRouter = createRouter({
     .input(
       z.object({
         id: z.number(),
-        name: z.string().min(1).max(64).optional(),
+        name: z.string().trim().min(1).max(64).optional(),
         protocol: z.enum(["openai", "anthropic"]).optional(),
         baseUrl: z.string().url().optional(),
         apiKey: z.string().optional(),
@@ -131,7 +121,7 @@ export const channelRouter = createRouter({
       const old = await db.query.channels.findFirst({ where: eq(channels.id, id) });
       if (!old) throw new Error("渠道不存在");
       if (!canManageChannel(ctx, old)) throw new TRPCError({ code: "FORBIDDEN", message: "无权修改该渠道" });
-      if (rest.baseUrl) assertSafeBaseUrl(rest.baseUrl);
+      if (rest.baseUrl) assertSafeChannelUrl(rest.baseUrl);
       if (isDefault && old.userId === null) {
         await db.update(channels).set({ isDefault: false }).where(eq(channels.kind, old.kind));
       }
@@ -172,7 +162,7 @@ export const channelRouter = createRouter({
 
   /** 手动追加模型名（Anthropic 等无列表接口的协议用） */
   addModel: privateQuery
-    .input(z.object({ id: z.number(), model: z.string().min(1).max(128) }))
+    .input(z.object({ id: z.number(), model: z.string().trim().min(1).max(128) }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
       const ch = await db.query.channels.findFirst({ where: eq(channels.id, input.id) });
@@ -300,7 +290,7 @@ export const channelRouter = createRouter({
       z.object({
         role: z.string(),
         channelId: z.number(),
-        model: z.string().min(1),
+        model: z.string().trim().min(1),
         reasoningEffort: effortEnum.nullable().optional(),
         personal: z.boolean().default(false),
       }),
@@ -366,7 +356,7 @@ export const channelRouter = createRouter({
               binding: z
                 .object({
                   channelId: z.number(),
-                  model: z.string().min(1),
+                  model: z.string().trim().min(1),
                   reasoningEffort: effortEnum.nullable().optional(),
                 })
                 .nullable(),

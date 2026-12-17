@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Engine as CinematicEngine } from "@/cinematic/shanshui/engine/engine.js";
 
 type Props = {
   className?: string;
@@ -24,8 +25,8 @@ export function CinematicLandscape({ className = "", onReady }: Props) {
     const wrap: HTMLDivElement = wrapElement;
 
     let disposed = false;
-    let engine: any;
-    let scene: any;
+    let engine: CinematicEngine | undefined;
+    let scene: unknown;
     let raf = 0;
     let last = 0;
     let visible = true;
@@ -125,10 +126,11 @@ export function CinematicLandscape({ className = "", onReady }: Props) {
           import("@/cinematic/shanshui/scenes/s02-golden-river.js"),
         ]);
         if (disposed) return;
-        engine = new Engine(canvas, { scale: coarse ? 0.42 : 0.64 });
-        scene = await engine.buildScene(sceneModule, {});
+        const created = new Engine(canvas, { scale: coarse ? 0.42 : 0.64 });
+        engine = created;
+        scene = await created.buildScene(sceneModule, {});
         if (disposed) {
-          engine.disposeScene(scene);
+          created.disposeScene(scene);
           return;
         }
         measure();

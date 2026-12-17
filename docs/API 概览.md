@@ -4,7 +4,7 @@
 
 ## 一、调用方式
 
-- 协议：HTTP POST → `/trpc/<router>.<procedure>?input=<json>`（标准 tRPC HTTP 调用，`verifier/v1/trpc_call.py` 有参考实现）。
+- 协议：HTTP POST → `/api/trpc/<router>.<procedure>?input=<json>`（标准 tRPC HTTP 调用，`verifier/v1/trpc_call.py` 有参考实现）。
 - 认证：`Authorization: Bearer <jwt>`；登录/注册返回 `{ token }`。
 - 权限分三级：`public`（游客可访问）/ `private`（需登录，userId 一律从 session 取，忽略客户端传值）/ `admin`（需管理员）。
 - 错误：HTTP 400（zod 校验失败）、401（未登录）、403（无权限）、404/500（业务/服务器错误）；业务错误消息为中文，可直接展示。
@@ -13,13 +13,14 @@
 
 | 等级 | 数量 | 说明 |
 |------|------|------|
-| public（游客可用） | 14 | 浏览类只读 + 注册登录（见下） |
-| private（需登录） | 98 | 写库/消耗算力/个人数据（完整清单见下） |
+| public（游客可用） | 17 | 浏览类只读 + 注册登录（见下） |
+| private（需登录） | 105 | 写库/消耗算力/个人数据（完整清单见下） |
 | admin（需管理员） | 15 | 用户管理/全站渠道/公告/SOP 编辑 |
+| **合计** | **137** | public + private + admin |
 
-边界测试已固化：**98 个私有端点游客访问 → 全部 401；15 个管理端点游客 → 401、普通用户 → 全部 403**（`test_boundary_v6.py` A 组）。
+边界测试已固化：**105 个私有端点游客访问 → 全部 401；15 个管理端点游客 → 401、普通用户 → 全部 403**（`test_boundary_v6.py` A 组）。
 
-## 三、公开端点（public，14 个）
+## 三、公开端点（public，17 个）
 
 | 端点 | 类型 | 说明 |
 |------|------|------|
@@ -29,16 +30,19 @@
 | `auth.me` | query | 当前用户（未登录返回 null） |
 | `auth.siteInfo` | query | 站点信息/公告 |
 | `auth.logout` | mutation | 登出 |
+| `auth.recoveryQuestionFor` | query | 找回密码第一步：按昵称取密保问题 |
+| `auth.resetPassword` | mutation | 找回密码第二步：校验密保并重置密码 |
 | `knowledge.list` | query | 知识卡片列表 |
 | `knowledge.byNode` | query | 按节点查知识卡片 |
 | `passage.list` | query | 真题列表 |
 | `passage.detail` | query | 真题详情（含题目） |
+| `passage.byYearText` | query | 按年份 + Text 编号取篇目 |
 | `user.list` | query | 用户列表（仅安全字段） |
 | `ticket.notices` | query | 公告列表 |
 | `method.clauses` | query | SOP 条款 |
 | `agent.analysisList` | query | 解析档案列表（带 kind/passageId 输入；登录后含个人数据） |
 
-## 四、私有端点（private，98 个）
+## 四、私有端点（private，105 个）
 
 > 一律要求登录；以下按业务域分组。标记 `*` 的为常见高频端点。
 
@@ -49,7 +53,7 @@
 `channel.list`(q)、`channel.create`(m)、`channel.update`(m)、`channel.remove`(m)、`channel.fetchModels`(m)、`channel.addModel`(m)、`channel.test`(m)、`channel.selfCheck`(m)、`channel.listBindings`(q)、`channel.setBinding`(m)、`channel.removeBinding`(m)、`channel.setBindings`(m)、`channel.routeMap`(q)、`channel.resolve`(q)
 
 ### prompt（提示词）
-`prompt.list`(q)
+`prompt.list`(q)、`prompt.save`(m)
 
 ### agent（解题官/流水线）
 `agent.startPipeline`(m)、`agent.pipelineStatus`(q)、`agent.activeJob`(q)、`agent.getPref`(q)、`agent.setPref`(m)、`agent.history`(q)、`agent.retryPipeline`(m)、`agent.pausePipeline`(m)、`agent.resumePipeline`(m)、`agent.cancelPipeline`(m)、`agent.analyzeStructure`(m)、`agent.analyzeQuestions`(m)、`agent.locate`(m)、`agent.solve`(m)、`agent.saveResult`(m)、`agent.stats`(q)、`agent.recordsByPassage`(q)、`agent.generate`(m)、`agent.generatedPractice`(m)、`agent.generatedList`(q)、`agent.generatedDetail`(q)、`agent.revealOfficialAnswers`(q)、`agent.diffStatus`(q)、`agent.diffAnalysis`(m)
@@ -61,7 +65,7 @@
 `export.fullBackup`(q)、`export.importBackup`(m)
 
 ### insight（错题洞察）
-`insight.getAnalysis`(q)、`insight.analyze`(m)、`insight.analyzeBatch`(m)、`insight.saveAnalysis`(m)、`insight.errorTypeStats`(q)、`insight.recommend`(m)、`insight.getRecommendation`(q)、`insight.practiceProblems`(q)、`insight.insightList`(q)、`insight.insightSave`(m)
+`insight.getAnalysis`(q)、`insight.analyze`(m)、`insight.analyzeBatch`(m)、`insight.saveAnalysis`(m)、`insight.errorTypeStats`(q)、`insight.recommend`(m)、`insight.getRecommendation`(q)、`insight.practiceProblems`(q)、`insight.insightList`(q)、`insight.insightSave`(m)、`insight.insightRemove`(m)、`insight.insightSummary`(q)、`insight.reviewQueue`(q)、`insight.reviewDone`(m)、`insight.reviewStart`(m)
 
 ### interactive（跟我练）
 `interactive.availability`(q)、`interactive.history`(q)、`interactive.stepQuestion`(q)、`interactive.stepLocate`(q)、`interactive.stepSolve`(q)、`interactive.finish`(m)

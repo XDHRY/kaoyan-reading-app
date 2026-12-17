@@ -289,10 +289,10 @@ export async function seedKnowledgeAndChannels() {
         baseUrl: "https://code.mmkg.cloud",
         apiKey: process.env.MMKG_API_KEY ?? "REPLACE_WITH_YOUR_KEY",
         models: [
-          // 2026-11 实测：MMKG 已下线 gpt-5.5 全系与 -low/-medium/-high/-xhigh 档位变体名，
-          // 只认裸名 + reasoning_effort 参数（client.ts 自动注入）。以下为逐一探测 200 的可用清单。
-          "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6.2-sol",
-          "gpt-6.2-astra", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-luna",
+          "gpt-5.5", "gpt-5.5-low", "gpt-5.5-medium", "gpt-5.5-high", "gpt-5.5-xhigh",
+          "gpt-5.6-luna", "gpt-5.6-luna-low", "gpt-5.6-luna-medium", "gpt-5.6-luna-high", "gpt-5.6-luna-xhigh",
+          "gpt-5.6-sol", "gpt-5.6-sol-low", "gpt-5.6-sol-medium", "gpt-5.6-sol-high", "gpt-5.6-sol-xhigh",
+          "gpt-5.6-terra", "gpt-5.6-terra-low", "gpt-5.6-terra-medium", "gpt-5.6-terra-high", "gpt-5.6-terra-xhigh",
         ],
         isDefault: true,
       })
@@ -306,7 +306,7 @@ export async function seedKnowledgeAndChannels() {
         protocol: "openai",
         baseUrl: "https://code.mmkg.cloud",
         apiKey: process.env.MMKG_API_KEY ?? "REPLACE_WITH_YOUR_KEY",
-        models: ["gpt-image-2"],
+        models: ["gpt-image-1", "gpt-image-1.5", "gpt-image-2"],
         isDefault: true,
       })
       .$returningId();
@@ -315,24 +315,24 @@ export async function seedKnowledgeAndChannels() {
   }
 
   // 默认绑定（真幂等：每角色全局仅一条，已存在则更新为当前推荐模型）
-  // 2026-11 实测裸名（档位由 reasoning_effort 参数注入，不再用 -low 等名字变体）；
-  // 多家族混排以分散上游账号池的并发限流压力。
+  // 模型一律用基础档（gpt-5.6-luna/sol/terra/gpt-5.5）：MMKG 的推理档位变体
+  // （-low/-medium/-high/-xhigh）上游长期 503，不可用，绝不绑定。
   const defaultBindings = [
-    { role: "default_chat", channelId: chatChannelId, model: "gpt-6.1-sol" },
+    { role: "default_chat", channelId: chatChannelId, model: "gpt-5.5" },
     { role: "default_image", channelId: imageChannelId, model: "gpt-image-2" },
-    { role: "agent_structure", channelId: chatChannelId, model: "gpt-6.1-sol" },
-    { role: "agent_question", channelId: chatChannelId, model: "gpt-6-luna" },
-    { role: "agent_locator", channelId: chatChannelId, model: "gpt-6.2-sol" },
-    { role: "agent_solver", channelId: chatChannelId, model: "gpt-6.1-sol" },
-    { role: "agent_reviewer", channelId: chatChannelId, model: "gpt-6-luna" },
-    { role: "agent_generator", channelId: chatChannelId, model: "gpt-6.2-sol" },
-    // v5 新角色（差异分析/错因诊断/备考建议/作文三件套）
-    { role: "agent_diff", channelId: chatChannelId, model: "gpt-6-luna" },
-    { role: "agent_analyst", channelId: chatChannelId, model: "gpt-6.2-sol" },
-    { role: "agent_advisor", channelId: chatChannelId, model: "gpt-6-luna" },
-    { role: "essay_outliner", channelId: chatChannelId, model: "gpt-6.2-sol" },
-    { role: "essay_drafter", channelId: chatChannelId, model: "gpt-6.2-sol" },
-    { role: "essay_reviewer", channelId: chatChannelId, model: "gpt-6-luna" },
+    { role: "agent_structure", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "agent_question", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "agent_locator", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "agent_solver", channelId: chatChannelId, model: "gpt-5.6-terra" },
+    { role: "agent_reviewer", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "agent_generator", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    // v5 新角色（差异分析/错因诊断/备考建议/作文三件套）：一律基础档
+    { role: "agent_diff", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "agent_analyst", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "agent_advisor", channelId: chatChannelId, model: "gpt-5.6-luna" },
+    { role: "essay_outliner", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "essay_drafter", channelId: chatChannelId, model: "gpt-5.6-sol" },
+    { role: "essay_reviewer", channelId: chatChannelId, model: "gpt-5.6-luna" },
   ];
   for (const b of defaultBindings) {
     // 该角色全部全局绑定行：旧版本 onDuplicateKeyUpdate 无唯一键，部署一次重复 50 行，

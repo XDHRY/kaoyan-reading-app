@@ -2,10 +2,11 @@
 
 > Chinese version: [README.md](README.md)
 
-A full-stack app that helps Chinese postgraduate entrance-exam (考研) candidates practice **traditional English reading comprehension** with the "SOP Six-Stage Method": official-answer-first grading, a six-stage solving pipeline, a mistake-tracking loop, AI-generated passages, and an essay workshop. Ink-wash classical UI, single-process one-command deployment.
+A full-stack app that helps Chinese postgraduate entrance-exam (考研) candidates practice **traditional English reading comprehension** with the "SOP six-step method": official-answer-first grading, a five-stage analysis pipeline, a mistake-tracking loop, AI-generated passages, and an essay workshop. Ink-wash classical UI, single-process one-command deployment.
 
 <div align="center">
 
+[![CI](https://github.com/XDHRY/kaoyan-reading-app/actions/workflows/ci.yml/badge.svg)](https://github.com/XDHRY/kaoyan-reading-app/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/XDHRY/kaoyan-reading-app)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/XDHRY/kaoyan-reading-app)](https://github.com/XDHRY/kaoyan-reading-app/releases)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
@@ -23,7 +24,11 @@ A full-stack app that helps Chinese postgraduate entrance-exam (考研) candidat
 
 | Launch · ink-wash UI | Passage reading | Essay workshop | AI generation |
 |---|---|---|---|
-| ![launch](docs/screenshots/01-launch.png) | ![passage](docs/screenshots/05-reading.png) | ![essay](docs/screenshots/10-essay.png) | ![proposition](docs/screenshots/13-ai-proposition.png) |
+| ![launch](docs/screenshots/01-launch.png) | ![reading](docs/screenshots/05-reading.png) | ![essay](docs/screenshots/10-essay.png) | ![proposition](docs/screenshots/13-ai-proposition.png) |
+
+| Sentence decomposition | Five-stage analysis | Learning archive | Admin console |
+|---|---|---|---|
+| ![sentence](docs/screenshots/22-sentence.png) | ![analysis](docs/screenshots/23-analysis.png) | ![history](docs/screenshots/16-history.png) | ![admin](docs/screenshots/19-admin.png) |
 
 > Captured on the Android emulator (v5.12.x acceptance runs).
 
@@ -32,7 +37,7 @@ A full-stack app that helps Chinese postgraduate entrance-exam (考研) candidat
 | Module | What it does |
 |--------|--------------|
 | Real Exam Practice | Answer real exam passages one by one; graded by official answers first (AI fallback with a label when no official answer exists) |
-| Six-Stage Analysis | Comprehend → Locate → Solve → Verify → Explain → Archive; pause/resume/stop/retry-from-checkpoint throughout, 25-minute total limit + stale-task auto-detection |
+| Five-Stage Analysis Pipeline | Structure → Question → Locate → Solve → Cross-check; pause/resume/stop/retry-from-checkpoint throughout, 25-minute total limit + stale-task auto-detection. The UI's "six steps" refer to the solving method (SOP), not pipeline stages |
 | Long-Sentence Decomposition | Click a sentence to expand an in-place panel with "skeleton + meaning-cluster · exam-room reading" breakdown, without losing your reading position |
 | Mind-Map Images | Optional full-passage imagery map / core-vocabulary chain map (decoupled from grading) |
 | Guided Practice (跟我练) | Step-by-step participatory solving (locate first, then solve, check answers per question) |
@@ -51,7 +56,7 @@ Full usage guide: [docs/使用手册.md](docs/使用手册.md) (Chinese).
 
 ## Three Ways to Use (pick one)
 
-**One core codebase, three delivery forms.** All three share the same features (real exams / six-stage analysis / mistakes / vocab / essays / AI generation / stats); they differ only in **runtime environment** and **data storage**:
+**One core codebase, three delivery forms.** All three share the same features (real exams / five-stage analysis / mistakes / vocab / essays / AI generation / stats); they differ only in **runtime environment** and **data storage**:
 
 | Form | For whom | Data storage | How to start |
 |---|---|---|---|
@@ -59,7 +64,7 @@ Full usage guide: [docs/使用手册.md](docs/使用手册.md) (Chinese).
 | **Windows desktop (EXE)** | Regular desktop users | Bundled MySQL (auto-started, zero config) | Download EXE, double-click |
 | **Android offline (APK)** | Mobile users | Bundled SQLite offline DB (no server) | Install APK, done |
 
-> **AI features**: all three forms support AI (analysis / essays / generation / images) after configuring an API channel. Public builds require you to fill in your own channel under "Settings → Models"; private builds embed the author's channels (local distribution only).
+> **AI features**: all three forms support AI (analysis / essays / generation / images) after configuring an API channel. Public builds require you to fill in your own channel under "Settings → API Nodes", then bind roles under "Agent Model Bindings"; private builds embed the author's channels (local distribution only).
 
 ### Option 1: Web service (single process, self-hosted)
 
@@ -81,23 +86,43 @@ Download `kaoyan-5.12.5-win.exe` (portable) or `kaoyan-5.12.5-setup.exe` (instal
 
 1. Double-click — first run auto-starts the **bundled MySQL** (requires MySQL 8 installed, or point `KYSOP_MYSQL_BIN` to mysqld.exe)
 2. A local browser page opens with the same features as the web version
-3. Configure AI channels under "Settings → Models" (public build requires your own keys)
+3. Configure AI channels under "Settings → API Nodes", then bind roles under "Agent Model Bindings" (public build requires your own keys)
 
 ### Option 3: Android offline (APK)
 
 Download `kaoyan-5.12.6-android.apk` from [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases):
 
 1. Install and use — **no server, no network needed** (bundled SQLite offline DB with the full exam corpus)
-2. All local features work; AI features need network + a configured channel ("Settings → Models")
+2. All local features work; AI features need network + a configured channel ("Settings → API Nodes")
 3. Screenshot walkthrough of every feature: [docs/功能导览.md](docs/功能导览.md) (captured on the APK)
+
+## Command-line version (CLI)
+
+For cloud desktops and batch debugging, the repo ships a lightweight CLI that reuses the in-app tRPC caller and the SQLite offline DB — no web server, no MySQL:
+
+```bash
+npm ci
+npm run db:offline        # build public/offline.db (binary is not committed)
+npm run cli -- doctor     # 68 passages / 340 questions / 16 cards / 64 clauses
+npm run cli -- practice grade 1 --answers 1=B,2=A,3=D,4=A,5=B
+npm run cli -- practice batch --ids 1-68 --official --ephemeral
+npm run cli -- pipeline batch --ids 1-20 --no-llm --timeout 120
+npm run cli -- stats --json
+npm run cli -- pipeline run 1 --json --timeout 90
+```
+
+![kaoyan CLI](docs/screenshots/24-cli.png)
+
+`--json` keeps stdout machine-readable (warnings/errors go to stderr); `--ephemeral` / `--readonly` isolate a run from the working DB. `npm run cli:test` runs the 22-case end-to-end suite; `npm run cli:test:llm` runs 5 LLM-path cases against a local mock model — both are wired into CI. Full reference: [docs/CLI 使用指南.md](docs/CLI 使用指南.md) (Chinese).
 
 ## Docs Index
 
 | Document | Audience | Contents |
 |----------|----------|----------|
-| [docs/使用手册.md](docs/使用手册.md) | Users | Sign up/login → real-exam practice → six-stage analysis → mistakes/vocab/AI passages/essays/stats → settings & FAQ |
+| [docs/使用手册.md](docs/使用手册.md) | Users | Sign up/login → real-exam practice → five-stage analysis → mistakes/vocab/AI passages/essays/stats → settings & FAQ |
 | [docs/功能导览.md](docs/功能导览.md) | Everyone | **Screenshot walkthrough of every feature** (captured on the APK, bilingual-friendly) |
-| [docs/API 概览.md](docs/API 概览.md) | Developers/Integration | All tRPC endpoints (public 14 / private 98 / admin 15) + zod boundary table + authorization & isolation |
+| [docs/CLI 使用指南.md](docs/CLI 使用指南.md) | Developers / automation | **Full CLI command reference**, LLM setup, batch debugging and CI usage (Chinese) |
+| [docs/API 概览.md](docs/API 概览.md) | Developers/Integration | All tRPC endpoints (public 17 / private 105 / admin 15, 137 total) + zod boundary table + authorization & isolation |
 | [docs/架构说明.md](docs/架构说明.md) | Developers | Request flow / database / pipeline / channel hub / security design |
 | [docs/开发指南.md](docs/开发指南.md) | Developers | Environment setup, build & migration, methodology (PonyTAIL), commit conventions, version rollback |
 | [docs/测试指南.md](docs/测试指南.md) | Developers | Test suites, run commands, coverage matrix, assertion conventions, rate-limit gotchas |

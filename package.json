@@ -1,22 +1,44 @@
 {
   "name": "my-app",
   "private": true,
-  "version": "0.0.0",
+  "version": "5.12.6",
+  "description": "考研传统阅读助手：六步 SOP 精读真题",
+  "author": "XDHRY",
   "type": "module",
+  "main": "desktop/main.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build && esbuild api/boot.ts --platform=node --bundle --format=esm --outdir=dist --banner:js=\"import { createRequire } from 'module';const require = createRequire(import.meta.url);\"",
     "lint": "eslint .",
-    "preview": "node dist/boot.js",
+    "preview": "vite preview",
     "start": "NODE_ENV=production node dist/boot.js",
+    "dist:win": "npm run build && electron-builder --win",
     "check": "tsc -b",
     "format": "prettier --write .",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "db:offline": "node scripts/build-offline-full.mjs",
+    "cli": "node scripts/kaoyan-cli.mjs",
+    "cli:build": "node scripts/build-cli.mjs",
+    "cli:coverage": "node scripts/check-cli-coverage.mjs",
+    "cli:test": "npm run cli:build && node scripts/check-cli-coverage.mjs && node scripts/test-cli.mjs",
+    "build:full": "npm run db:offline && npm run build && npm run cli:build",
+    "shots:cli": "node scripts/capture-cli-screenshot.mjs",
+    "cli:test:llm": "node scripts/test-cli-llm.mjs"
+  },
+  "bin": {
+    "kaoyan": "scripts/kaoyan-cli.mjs"
+  },
+  "engines": {
+    "node": ">=20",
+    "npm": ">=10"
   },
   "dependencies": {
+    "@capacitor/android": "^8.5.0",
+    "@capacitor/cli": "^8.5.0",
+    "@capacitor/core": "^8.5.0",
     "@hono/node-server": "^1.14.3",
     "@hookform/resolvers": "^5.2.2",
     "@radix-ui/react-accordion": "^1.2.12",
@@ -72,6 +94,7 @@
     "react-router": "^7.6.1",
     "recharts": "^2.15.4",
     "sonner": "^2.0.7",
+    "sql.js": "^1.14.1",
     "superjson": "^2.2.6",
     "tailwind-merge": "^3.4.0",
     "vaul": "^1.1.2",
@@ -88,7 +111,9 @@
     "@vitejs/plugin-react": "^5.1.1",
     "autoprefixer": "^10.4.23",
     "drizzle-kit": "^0.31.8",
-    "esbuild": "^0.27.2",
+    "electron": "^43.3.0",
+    "electron-builder": "^26.15.3",
+    "esbuild": "^0.28.1",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
@@ -103,5 +128,35 @@
     "typescript-eslint": "^8.46.4",
     "vite": "^7.2.4",
     "vitest": "^4.0.16"
+  },
+  "overrides": {
+    "uuid": "^11.1.1",
+    "esbuild": "^0.28.1"
+  },
+  "build": {
+    "appId": "com.xdhry.kaoyanreading",
+    "productName": "考研阅读助手",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "desktop/**",
+      "build/icon.*",
+      "db/migrations/**",
+      "db/final_corpus.json",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }
