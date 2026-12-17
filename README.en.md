@@ -13,8 +13,9 @@ A full-stack app that helps Chinese postgraduate entrance-exam (考研) candidat
 
 </div>
 
-- Version: v5.12.5 (see [CHANGELOG.md](CHANGELOG.md))
+- Version: v5.12.6 (see [CHANGELOG.md](CHANGELOG.md))
 - Stack: React 19 + Vite + Tailwind (frontend) · Hono + tRPC 11 + Drizzle ORM + MySQL/TiDB (backend)
+- Upgrade note: v5.12.6 uses a new Android signing key. It cannot be installed over v5.12.5; export data in the app, uninstall the old build, install the new APK, then import the backup.
 - Delivery: Full-stack web service · Offline Android APK · Windows desktop (Electron)
 
 > Note: the in-depth docs under `docs/` are written in Chinese. English coverage here focuses on the README level; translate-on-demand is welcome via issues/PRs.
@@ -77,7 +78,7 @@ Open `http://localhost:3000`. First startup automatically: create tables (idempo
 
 ### Option 2: Windows desktop (EXE)
 
-Download `kaoyan-5.12.5-win.exe` (portable) or `kaoyan-5.12.5-setup.exe` (installer) from [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases):
+Download `kaoyan-5.12.5-win.exe` (portable) or `kaoyan-5.12.5-setup.exe` (installer) from [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases) — the Windows build remains v5.12.5:
 
 1. Double-click — first run auto-starts the **bundled MySQL** (requires MySQL 8 installed, or point `KYSOP_MYSQL_BIN` to mysqld.exe)
 2. A local browser page opens with the same features as the web version
@@ -85,7 +86,7 @@ Download `kaoyan-5.12.5-win.exe` (portable) or `kaoyan-5.12.5-setup.exe` (instal
 
 ### Option 3: Android offline (APK)
 
-Download `kaoyan-5.12.5-android.apk` from [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases):
+Download `kaoyan-5.12.6-android.apk` from [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases):
 
 1. Install and use — **no server, no network needed** (bundled SQLite offline DB with the full exam corpus)
 2. All local features work; AI features need network + a configured channel ("Settings → Models")

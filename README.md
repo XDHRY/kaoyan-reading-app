@@ -15,12 +15,14 @@
 
 | 平台 | 直接下载 | 体积 | 一句话说明 |
 |---|---|---|---|
-| 📱 安卓 | [kaoyan-5.12.5-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-android.apk) | 约 4 MB | 安装即用，**内置全部真题、完全离线**，零依赖，推荐首选 |
-| 💻 Windows | [kaoyan-5.12.5-win.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) | 约 119 MB | 便携版，双击即用（需本机已装 MySQL 数据库，见下方 FAQ） |
-| 💻 Windows | [kaoyan-5.12.5-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) | 约 119 MB | 安装版，自动创建快捷方式（需本机已装 MySQL 数据库，见下方 FAQ） |
+| 📱 安卓 | [kaoyan-5.12.6-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.6/kaoyan-5.12.6-android.apk) | 约 5 MB | 安装即用，**内置全部真题、完全离线**，零依赖，推荐首选 |
+| 💻 Windows | [kaoyan-5.12.5-win.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) | 约 119 MB | 便携版；**Windows 版仍为 v5.12.5**（本次仅更新 Android） |
+| 💻 Windows | [kaoyan-5.12.5-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) | 约 119 MB | 安装版；**Windows 版仍为 v5.12.5**（本次仅更新 Android） |
 
 > 📱 **iPhone / iPad 暂无客户端**——iOS 用户可在电脑上按下方「方式一」自部署 Web 版使用。
 
+> ⚠️ **v5.12.6 更换了 Android 签名证书，不能覆盖安装 v5.12.5。** 升级前请先在「个人中心 → 导出数据」备份，卸载旧版后再安装新 APK；新版安装后可在设置中导入备份。
+>
 > 新版本文件名会带新版本号；**最新版永远在 [Releases / latest](https://github.com/XDHRY/kaoyan-reading-app/releases/latest)**。
 
 </div>
@@ -35,7 +37,7 @@
 |---|---|---|---|
 | ![作文工坊](docs/screenshots/10-essay.png) | ![生词本](docs/screenshots/11-vocab.png) | ![统计](docs/screenshots/12-stats.png) | ![AI 生题](docs/screenshots/13-ai-proposition.png) |
 
-> 截图来自 Android 模拟器实测（v5.12.5）。**每个功能的完整顺序截图见 [docs/功能导览.md](docs/功能导览.md)**。
+> 截图来自 Android 模拟器实测（v5.12.5，界面与 v5.12.6 一致）。**每个功能的完整顺序截图见 [docs/功能导览.md](docs/功能导览.md)**。
 
 ## 新手 3 步上手
 
@@ -128,7 +130,7 @@ NODE_ENV=production node dist/boot.js   # 单进程：静态站点 + tRPC + 自�
 
 ### 方式三：Android 离线版（APK）
 
-从 [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases) 下载 `kaoyan-5.12.5-android.apk` 安装到手机：
+从 [Releases](https://github.com/XDHRY/kaoyan-reading-app/releases) 下载 `kaoyan-5.12.6-android.apk` 安装到手机：
 
 1. 安装即用，**无需服务器、无需网络**（内置 SQLite 离线库与全部真题）
 2. 全部本地功能可用；AI 功能需联网并在「设置 → 模型」配置渠道（公共版自填）
@@ -147,7 +149,7 @@ NODE_ENV=production node dist/boot.js   # 单进程：静态站点 + tRPC + 自�
 
 **隐私红线**：GitHub Releases 只发布公共版；任何包含真实 API 密钥的构建产物（私有版）都不会出现在公开仓库或 Release 中。公共版无密钥也可使用全部本地功能（真题 / 错题 / 生词 / 统计 / 跟我练），仅 AI 生成类功能需先配置渠道。
 
-## 版本：v5.12.5
+## 版本：v5.12.6
 
 - 版本历史见 [CHANGELOG.md](CHANGELOG.md)
 - 技术栈：React 19 + Vite + Tailwind（前端）· Hono + tRPC 11 + Drizzle ORM + MySQL/TiDB（后端）
