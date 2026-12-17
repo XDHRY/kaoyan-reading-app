@@ -25,6 +25,7 @@
     "cli:coverage": "node scripts/check-cli-coverage.mjs",
     "cli:test": "npm run cli:build && node scripts/check-cli-coverage.mjs && node scripts/test-cli.mjs",
     "build:full": "npm run db:offline && npm run build && npm run cli:build",
+    "shots": "node scripts/capture-screenshots.mjs",
     "shots:cli": "node scripts/capture-cli-screenshot.mjs",
     "cli:test:llm": "node scripts/test-cli-llm.mjs"
   },

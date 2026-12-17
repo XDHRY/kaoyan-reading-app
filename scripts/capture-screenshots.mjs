@@ -156,16 +156,95 @@ async function launchChrome() {
 }
 
 const SHOTS = [
+  {
+    file: "02-home.png",
+    route: "",
+    marker: "纸上功夫",
+    action: async (evalJs, sleep) => {
+      await sleep(3000);
+      await evalJs(`window.scrollTo(0, 0)`);
+      await sleep(500);
+    },
+  },
+  { file: "03-exam-library.png", route: "library", marker: "真题藏卷" },
+  {
+    file: "04-passages.png",
+    route: "library",
+    marker: "真题藏卷",
+    action: async (evalJs, sleep) => {
+      await evalJs(
+        `(() => {
+          const btn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('2020'));
+          if (!btn) return false;
+          btn.click();
+          btn.scrollIntoView({ block: 'center' });
+          return true;
+        })()`,
+      );
+      await sleep(900);
+      await evalJs(
+        `document.querySelector('.archive-year-index')?.scrollIntoView({ block: 'start' })`,
+      );
+      await sleep(500);
+    },
+  },
+  { file: "05-reading.png", route: "practice/1", marker: "长难句模式" },
+  { file: "06-practice.png", route: "interactive/exam/1", marker: "每一步，你先来" },
+  {
+    file: "07-pipeline.png",
+    route: "practice/1",
+    marker: "还剩",
+    action: async (evalJs, sleep) => {
+      await evalJs(
+        `document.querySelector('.safe-bottom-bar')?.scrollIntoView({ block: 'center' })`,
+      );
+      await sleep(700);
+    },
+  },
+  { file: "08-wrong-questions.png", route: "wrong", marker: "错题本" },
+  { file: "09-dunwu.png", route: "insight", marker: "顿悟室" },
+  { file: "10-essay.png", route: "essay", marker: "作文工坊" },
+  { file: "11-vocab.png", route: "vocab", marker: "生词本" },
+  { file: "12-stats.png", route: "stats", marker: "学习统计" },
+  { file: "13-ai-proposition.png", route: "generate", marker: "AI 出题" },
+  { file: "14-settings.png", route: "settings", marker: "设置中心" },
+  {
+    file: "15-more.png",
+    route: "",
+    marker: "纸上功夫",
+    action: async (evalJs, sleep) => {
+      await evalJs(
+        `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('更多'))?.click()`,
+      );
+      await sleep(800);
+    },
+  },
   { file: "16-history.png", route: "history", marker: "学习档案" },
   { file: "17-tickets.png", route: "tickets", marker: "工单中心" },
   { file: "18-prompts.png", route: "prompts", marker: "提示词资产" },
   { file: "19-admin.png", route: "admin", marker: "管理中心" },
-  { file: "20-insight.png", route: "insight", marker: "错因概览" },
+  {
+    file: "20-insight.png",
+    route: "insight",
+    marker: "错因概览",
+    action: async (evalJs, sleep) => {
+      await evalJs(
+        `(() => {
+          const tab = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '错因概览');
+          if (!tab) return false;
+          tab.click();
+          tab.scrollIntoView({ block: 'start' });
+          return true;
+        })()`,
+      );
+      await sleep(900);
+    },
+  },
   { file: "21-sop.png", route: "sop", marker: "做题六步" },
   {
     file: "23-analysis.png",
     route: "practice/3",
-    marker: "交卷 · AI 教练解析",
+    marker: "还剩",
     action: async (evalJs, sleep) => {
       await evalJs(
         `[...document.querySelectorAll('button')].filter((b) => b.textContent.trim().startsWith('[A]')).forEach((b) => b.click())`,
@@ -175,7 +254,7 @@ const SHOTS = [
         `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('交卷 · AI 教练解析'))?.click()`,
       );
       for (let i = 0; i < 60; i++) {
-        const done = await evalJs(`document.body.innerText.includes('本次得分')`);
+        const done = await evalJs(`document.body.innerText.includes('官方判分')`);
         if (done) break;
         await sleep(500);
       }

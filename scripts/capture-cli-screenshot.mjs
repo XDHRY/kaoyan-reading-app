@@ -48,9 +48,11 @@ function run(args) {
   return res.stdout.trimEnd();
 }
 
-const help = run(["--help"]);
-const doctor = run(["doctor", "--ephemeral"]);
-const batch = run(["practice", "batch", "--ids", "1-3", "--official", "--ephemeral"]);
+const sanitize = (s) => s.split(repoRoot).join("<repo>").split(home).join("<cli-home>");
+
+const help = sanitize(run(["--help"]));
+const doctor = sanitize(run(["doctor", "--ephemeral"]));
+const batch = sanitize(run(["practice", "batch", "--ids", "1-3", "--official", "--ephemeral"]));
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const html = `<!doctype html>
