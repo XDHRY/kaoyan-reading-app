@@ -45,7 +45,7 @@
 | 任意 tRPC 端点直调 | `call <router.proc>` | 视端点而定 |
 | LLM 渠道配置 / 连通 / 模型列表 / 路由 | `llm setup` / `test` / `models` / `route` | 需要 |
 
-**端点覆盖**：CLI 现已覆盖后端全部 **136/136** 个 tRPC procedure（`npm run cli:coverage` 自检，缺失数必须为 0）。不覆盖的只剩需要浏览器交互的完整界面（图表、拖拽、图片预览、作文逐段可视化编辑、管理台可视操作）；CLI 用 `--user` 模拟身份，用 `admin` 管理用户，其余端点也可通过 `call <router.proc>` 直调。
+**端点覆盖**：CLI 现已覆盖后端全部 **137/137** 个 tRPC procedure（`npm run cli:coverage` 自检，缺失数必须为 0）。不覆盖的只剩需要浏览器交互的完整界面（图表、拖拽、图片预览、作文逐段可视化编辑、管理台可视操作）；CLI 用 `--user` 模拟身份，用 `admin` 管理用户，其余端点也可通过 `call <router.proc>` 直调。
 
 ---
 
@@ -326,6 +326,7 @@ npm run cli -- pref set <key> <value>
 ```bash
 npm run cli -- channel list
 npm run cli -- channel test <id> [--model gpt-5.5]
+npm run cli -- channel test-image --confirm          # 实际出图试跑（消耗绘图额度）
 npm run cli -- channel models <id>                 # 拉取并回写模型列表
 npm run cli -- channel add-model <id> <model>
 npm run cli -- channel create --name "本地中转" --base http://127.0.0.1:8317/v1 --key sk-xxx \
@@ -426,7 +427,7 @@ npm run cli -- --db /tmp/kaoyan-ci.db --reset db verify
 
 ```bash
 npm run cli:test
-# 先跑 npm run cli:coverage（136/136 端点覆盖自检，缺失即失败），再跑 27 组断言：
+# 先跑 npm run cli:coverage（137/137 端点覆盖自检，缺失即失败），再跑 27 组断言：
 # help/version、doctor、db verify、passage、knowledge/method、
 # practice grade、错题闭环、stats、export、call、admin.overview、pipeline、
 # practice batch / reveal、pref + generate、ticket 闭环、channel/prompt/retro、

@@ -402,7 +402,7 @@ const GROUP_HELP: Record<string, string> = {
   generate: `用法：kaoyan generate create|list|show|practice\n  create --topic "..." [--difficulty medium] [--focus detail,infer]（需 LLM）\n  list / show <id> / practice <id> --answers ...`,
   ticket: `用法：kaoyan ticket list|show|create|reply|close|notices\n  create --title "..." --content "..." [--kind bug|suggest|question|other]`,
   pref: `用法：kaoyan pref get <key> | pref set <key> <value>`,
-  channel: `用法：kaoyan channel list|test|models|add-model|create|update|remove|bindings|bind|unbind|set-bindings|resolve|self-check\n  bindings                              绑定列表（全站 + 个人）\n  bind --role R --channel ID --model M [--effort low|medium|high] [--personal]\n  unbind --role R [--personal]\n  set-bindings --file plan.json [--personal]\n  resolve --role R [--kind chat|image]  角色实际路由（无绑定输出 null）\n  self-check                            渠道连通 + 角色试跑自检`,
+  channel: `用法：kaoyan channel list|test|test-image|models|add-model|create|update|remove|bindings|bind|unbind|set-bindings|resolve|self-check\n  test-image --confirm                  实际出图试跑（消耗绘图额度）\n  bindings                              绑定列表（全站 + 个人）\n  bind --role R --channel ID --model M [--effort low|medium|high] [--personal]\n  unbind --role R [--personal]\n  set-bindings --file plan.json [--personal]\n  resolve --role R [--kind chat|image]  角色实际路由（无绑定输出 null）\n  self-check                            渠道连通 + 角色试跑自检`,
   prompt: `用法：kaoyan prompt list|show|save\n  list [--role agent_solver]\n  show <role>\n  save <role> --name "..." [--file prompt.txt] [--content ...] [--personal]`,
   retro: `用法：kaoyan retro for <recordId> | retro create --record <id> [--note ...]（需 LLM）`,
   auth: `用法：kaoyan auth me|site-info|register|login|logout|recovery-question|reset-password|change-password|change-recovery|update-profile|export-data|delete-account\n  logout  退出登录（清本地会话字段；CLI 身份仍由 --user 决定）`,
@@ -2629,6 +2629,18 @@ async function channelCommand(ctx: CliContext, rest: string[], flags: Flags): Pr
     if (json) jsonOut(result);
     else {
       section(`渠道 #${id} · 连通性`);
+      jsonOut(result);
+    }
+    return 0;
+  }
+
+  if (sub === "test-image") {
+    // 实际出图会消耗绘图额度：与 App 一致，必须显式确认。
+    if (!flagBool(flags, "confirm")) throw new Error("实际出图会消耗绘图额度；确认请加 --confirm");
+    const result = await ctx.caller.channel.testImage({ confirm: true });
+    if (json) jsonOut(result);
+    else {
+      section("实际出图试跑");
       jsonOut(result);
     }
     return 0;

@@ -12,9 +12,9 @@ v5.12.6（2026-12-17 发布）完成安全加固后功能完整、处于维护�
 - **CI 全绿**（2026-12-17 复核）：Node 22、离线数据库构建、Chromium 真实浏览器冒烟、Android 云端构建。
 - **v5.12.6 签名变更**：Android 使用新签名证书，无法覆盖安装 v5.12.5；签名材料保存在私有仓库 `XDHRY/signing-vault`。
 - **门禁**：`npm run check`（tsc）+ `npm run lint`（eslint）+ `npm test`（Vitest）+ `npm run build` 四绿；CI 另跑离线库构建、CLI 端到端测试与 Chromium 冒烟。
-- **CLI**：`npm run cli` 提供不依赖 Web/MySQL 的精简命令行（复用离线 caller + SQLite），覆盖真题/判分/批量判分/五段式流水线/作文草稿/管理台/AI 出题/工单；`npm run cli:test` 22 组端到端断言 + `npm run cli:test:llm` 5 组 mock 模型断言，均已接入 CI。
+- **CLI**：`npm run cli` 提供不依赖 Web/MySQL 的精简命令行（复用离线 caller + SQLite），覆盖真题/判分/批量判分/五段式流水线/作文草稿/管理台/AI 出题/工单；`npm run cli:coverage` 137/137 端点覆盖自检 + `npm run cli:test` 27 组端到端断言 + `npm run cli:test:llm` 5 组 mock 模型断言，均已接入 CI。
 - **CLI 真实模型联调（2026-12-17）**：本地 relay（`127.0.0.1:8317`）`llm test` 200 OK（`grok-4.6`）；`generate create` 产出 5 段/5 题；`practice diff` 约 40s 返回根因与学习建议。mock 测试之外的真实链路已验证。
-- **测试**：`verifier/v1/` 边界套件 137 项 + 核心 API 76 项 + 补充 40 项可随时全量跑（不触发真实 LLM）；Vitest 现有 4 个测试文件 / 42 例（限速器、判分、中间件守卫），「0 tests」在 CI 计为红灯；CLI 另有 22 组端到端测试（含批量判分、批量流水线、工单闭环）。
+- **测试**：`verifier/v1/` 边界套件 137 项 + 核心 API 76 项 + 补充 40 项可随时全量跑（不触发真实 LLM）；Vitest 现有 8 个测试文件 / 79 例（限速器、判分、中间件守卫、渠道策略、联想图存储、质量门、LLM 客户端契约），「0 tests」在 CI 计为红灯；CLI 另有 27 组端到端测试（含批量判分、批量流水线、工单闭环、agent 解析历史、insight 感悟/习题）。
 - **安全**：npm audit **0 告警**（2026-09-18：overrides 统一 esbuild@^0.28.1 + uuid@^11.1.1，替代破坏性 `audit fix --force`；构建/测试/类型三绿验证）；第三方依赖已建立可缓存 vendor 边界。
 
 ## 已知缺陷 / 技术债
@@ -22,7 +22,7 @@ v5.12.6（2026-12-17 发布）完成安全加固后功能完整、处于维护�
 | 事项 | 严重度 | 说明 |
 |---|---|---|
 | ~~npm audit 剩余 7 项~~ ✅ 已清零 | - | 2026-09-18 通过 package.json `overrides` 修复（esbuild 统一 0.28.x、uuid 升 11.x），issue #2 可关闭 |
-| 单元测试覆盖仍偏薄 | 中 | Vitest 已覆盖限速器、判分与中间件守卫（4 文件 / 42 例）；核心 router 的大部分写路径仍依赖 Python 边界套件与 CLI 端到端测试间接覆盖 |
+| 单元测试覆盖仍偏薄 | 中 | Vitest 已覆盖限速器、判分、中间件守卫、渠道策略、联想图存储与质量门（8 文件 / 79 例）；核心 router 的大部分写路径仍依赖 Python 边界套件与 CLI 端到端测试间接覆盖 |
 | Windows 桌面版依赖本机 MySQL 8 | 中 | 普通用户需先装数据库（或设 `KYSOP_MYSQL_BIN`），是桌面版最大上手门槛；APK 与 Web 自部署无此问题 |
 | 无 iOS 客户端 | 低 | iPhone/iPad 只能走 Web 自部署；Capacitor iOS 工程未排期 |
 | 无英语二内置真题 | 低 |  workaround 已写入 FAQ（用 AI 生题模拟）；版权口径决定不能随意收编 |

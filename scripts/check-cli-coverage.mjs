@@ -88,4 +88,4 @@ if (missing.length) {
   for (const p of missing) console.error(`  ✗ ${p}`);
   process.exit(1);
 }
-console.log("✔ 136/136：CLI 已覆盖全部 tRPC 端点");
+console.log(`✔ ${procedures.length}/${procedures.length}：CLI 已覆盖全部 tRPC 端点`);
