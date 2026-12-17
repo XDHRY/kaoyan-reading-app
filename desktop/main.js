@@ -26,8 +26,7 @@ const MYSQL_LOG_FILE = path.join(USER_DATA, "mysqld.log");
 const DEFAULT_PORT = 3000;
 const MYSQL_PORT = 3307;
 const HEALTH_URL = (port) => `http://127.0.0.1:${port}/api/trpc/ping`;
-const MYSQL_DATA_DEFAULT =
-  "C:/Users/xdrhh/AppData/Local/Temp/kysop-mysql/data";
+const MYSQL_DATA_DEFAULT = path.join(USER_DATA, "mysql-data");
 
 // 启动脚本里 mysqld 的完整路径（探测顺序：KYSOP_MYSQL_BIN -> 此处）
 const MYSQL_BIN_DEFAULT = "C:/Program Files/MySQL/MySQL Server 8.1/bin/mysqld.exe";
@@ -210,7 +209,7 @@ function startService(port) {
     PORT: String(port),
     DATABASE_URL: resolveDatabaseUrl(),
     // 私有版注入真实渠道密钥；公有版 .env 未打包 → 空串，种子落占位符
-    MMKG_API_KEY: resolveEnvVar("MMKG_API_KEY"),
+    PRIVATE_LLM_API_KEY: resolveEnvVar("PRIVATE_LLM_API_KEY"),
   };
   if (!fs.existsSync(BOOT_JS)) {
     throw new Error(`后端产物不存在：${BOOT_JS}（请先执行 npm run build）`);

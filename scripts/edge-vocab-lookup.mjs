@@ -17,7 +17,7 @@ import { createOfflineCaller } from "../src/offline/caller";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const DB_PATH = process.env.OFFLINE_DB_PATH ?? "C:/Users/xdrhh/AppData/Local/Temp/kysop-gh/kaoyan-reading-app/public/offline.db";
+const DB_PATH = process.env.OFFLINE_DB_PATH ?? path.join(ROOT, "public", "offline.db");
 
 let pass = 0, fail = 0;
 function ok(name, cond, detail = "") {
@@ -25,7 +25,7 @@ function ok(name, cond, detail = "") {
   else { fail++; console.log(`  ❌ ${name}${detail ? `（${detail}）` : ""}`); }
 }
 
-const SQL = await initSqlJs({ locateFile: (f) => "C:/Users/xdrhh/AppData/Local/Temp/kysop-gh/kaoyan-reading-app/node_modules/sql.js/dist/" + f });
+const SQL = await initSqlJs({ locateFile: (f) => path.join(ROOT, "node_modules", "sql.js", "dist", f) });
 const db = new SQL.Database(fs.readFileSync(DB_PATH));
 setOfflineDb(drizzle(db, { schema }));
 const caller = createOfflineCaller();

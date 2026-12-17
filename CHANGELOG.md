@@ -44,7 +44,7 @@
 ### v5.12.5 后续（2026-08-16 同日）
 
 - **仓库转公有**：README 中英双份加徽章（CI/License/Release/PRs）+ 4 张模拟器界面截图（docs/screenshots/）+ 版本同步 + CODE_OF_CONDUCT；commit `28c91de` 后经 Settings 转 **PUBLIC**
-- **安全清理（GitHub 密钥告警处置）**：`verifier/` 测试脚本与 `docs/测试指南.md` 曾硬编码默认口令（`KyAdmin#****`、`Test#****`）与假 key（`sk-***testkey***`）触发 GitHub Secret Scanning 告警；全部替换为 `CHANGE_ME_*`/`FAKE_KEY_*` 占位符，并用 `git filter-repo --replace-text` 重写全部 git 历史 + force push（`592f524`），告警列表已清空。**真实密钥（MMKG key/keystore 密码）从未入库**，无需轮换；生产代码本就用随机密码（`api/lib/bootstrap.ts`）。
+- **安全清理（GitHub 密钥告警处置）**：`verifier/` 测试脚本与 `docs/测试指南.md` 曾硬编码默认口令（`KyAdmin#****`、`Test#****`）与假 key（`sk-***testkey***`）触发 GitHub Secret Scanning 告警；全部替换为 `CHANGE_ME_*`/`FAKE_KEY_*` 占位符，并用 `git filter-repo --replace-text` 重写全部 git 历史 + force push（`592f524`），告警列表已清空。**真实渠道密钥与 keystore 密码从未入库**，无需轮换；生产代码本就用随机密码（`api/lib/bootstrap.ts`）。
 - 截图修正：README 首页图原误用空白加载页，已替换为真实首页（`5412a0f`）
 
 ---
@@ -64,7 +64,7 @@
 - **四端交付物拆分**：同一版本同时产出 公共/私有 × APK/EXE 四类构建物——
   - 公共 APK / 公共 EXE（便携 + 安装版）：**不内嵌任何作者 API 密钥**，由使用者自行在「设置 → API」中填写（渠道/模型/密钥全图形化配置）。
   - 私有 APK / 私有 EXE：仅本地分发，内嵌作者渠道（APK 经 `OFFLINE_EMBED_KEYS=1` 构建；EXE 经 `desktop/.env` 注入），**永不发布到 GitHub**。
-- **EXE 密钥机制重构**：`desktop/main.js` 新增 `resolveEnvVar()`，从 asar 根 `.env` 读取 `MMKG_API_KEY` 注入子进程；`.env` 已从 electron-builder `files` 排除，公共版不含密钥、私有版本地注入。版本号对齐 5.11.0 → 5.12.4（ProductVersion / versionCode=51204）。
+- **EXE 密钥机制重构**：`desktop/main.js` 新增 `resolveEnvVar()`，从 asar 根 `.env` 读取私有渠道密钥环境变量注入子进程；`.env` 已从 electron-builder `files` 排除，公共版不含密钥、私有版本地注入。版本号对齐 5.11.0 → 5.12.4（ProductVersion / versionCode=51204）。
 - **安全审计**：GitHub 全部 Release 资产与 git 历史（两仓库全分支）逐层解包筛查，无真实密钥残留；v5.12.3 遗留的旧 5.11.0 EXE 资产已从 Release 移除。
 - **隐私声明**：README 新增「交付物与隐私」章节——公共版密钥自填、私有版仅本地、数据留存本地。
 - **APK 生图显示修复**：AI 生成图（联想图/生词配图）在 Android WebView 上「生成成功但显示空白」。新增 `src/lib/imageBlob.ts`（`dataUrlToBlobUrl`），把超大 base64 data URL 转为 Blob URL 渲染，规避 Chromium 对长 data URL 的解码限制；应用到联想图、生词配图、反馈/工单/管理端截图共 5 处显示点。同步重建四端产物。
