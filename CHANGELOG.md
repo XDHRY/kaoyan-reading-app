@@ -1,4 +1,4 @@
-## Unreleased — 合并 main 视觉线 + feat 离线/CLI/安全线
+## v5.13.0 — 2026-12-18（统一线 · 隐私加固）
 
 - **历史线并集**：以 `feat/offline-cli` 的离线直跑 / 精简 CLI / 安全加固为基线，合并 `main` 的电影级山水长卷、18 张 AI 古风真迹、联想图 `assocImageStore`、质量门 `qualityGate` 与 `channel.testImage`；两条无共同祖先的历史线在 `integration/unified` 完成并集。
 - **后端取新**：联想图管线、质量门 v6（methodRefs 白名单 + 定位契约 + 定向修复）、绘图响应严格校验与 `partial` 自检语义取 main；SQLite 先查后改、`updatedAt` 手动刷新、CapacitorHttp / `redirect:"error"`、`channelPolicy` SSRF/CORS 白名单保留 feat。
@@ -13,6 +13,8 @@
 - **离线库数据修复（P0）**：修正 dump 转 SQL 时 `sqlUnescape` 的二次解码缺陷——JSON 文本里的 `\n` 曾被还原成裸换行，导致 2 条 `analyses.payload` 非法、离线管理台总览永久「载入中」；重建 `public/offline.db` 后 JSON 列全部可解析。
 - **文档对齐**：统一「SOP 六步法」与「五段式解析流水线」的表述；修正 API 前缀 `/api/trpc` 与端点数（公开 17 / 私有 105 / 管理 15）；更新设置路径为「API 节点 / 智能体模型绑定」。
 - **截图补齐**：新增学习档案、工单中心、提示词资产、管理台、错因概览、SOP 图谱 6 张真实界面截图，并更新功能导览。
+- **隐私与仓库卫生（重要）**：`db/dump.tar.gz` 改为纯内容脱敏快照（62 MB → 0.6 MB），剔除用户、会话、口令哈希、个人记录与渠道记录；种子不再内置任何第三方中转站地址或密钥，改由 `SEED_CHANNEL_*` 环境变量注入；删除内部协作记录与过时的真实链路脚本；文档清理私人端点与本机路径。
+- **发布工程**：`.github/workflows/ci.yml` 触发分支放宽到 `release/**`、`feat/**`、`integration/**`；新增 `npm run shots` 截图流水线；修复 ESM 包内 `module.exports` 导致的云端构建失败。
 
 ---
 
@@ -24,7 +26,7 @@
 - **测试补强**：锁定 `officialOf` 官方答案优先判分；补齐 tRPC 认证三级守卫；Vitest 首批覆盖 API 限速器，0 tests 计为红灯。
 - **依赖安全**：通过 `overrides` 清零 npm audit 告警（esbuild / uuid）。
 - **交付**：Android 公共版 APK（v5.12.6）；Windows 安装包仍为 v5.12.5，本次未重建。
-- **签名变更（重要）**：v5.12.6 使用新的 Android 签名证书，不能覆盖安装 v5.12.5。升级前请在「个人中心 → 导出数据」备份，卸载旧版后安装新 APK。签名材料保存在私有仓库 `XDHRY/signing-vault`。
+- **签名变更（重要）**：v5.12.6 使用新的 Android 签名证书，不能覆盖安装 v5.12.5。升级前请在「个人中心 → 导出数据」备份，卸载旧版后安装新 APK。签名材料不入库，由维护者在私有环境保管。
 
 ---
 
