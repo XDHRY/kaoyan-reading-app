@@ -380,6 +380,59 @@ test("--readonly 不回写", () => {
   assert.equal(sha256(work), before, "readonly 模式不应改动工作库");
 });
 
+test("user list / channel bindings / resolve", () => {
+  const users = runJson(["user", "list"]);
+  assert.ok(Array.isArray(users) && users.length >= 1, "用户列表应有数据");
+  assert.ok(users[0].id >= 1);
+  const bindings = runJson(["channel", "bindings"]);
+  assert.ok(Array.isArray(bindings));
+  const resolved = runJson(["channel", "resolve", "--role", "agent_solver"]);
+  assert.ok(resolved === null || typeof resolved === "object", "无绑定时应返回 null 且正常退出");
+});
+
+test("insight list / problems / recommendation", () => {
+  const list = runJson(["insight", "list"]);
+  assert.ok(Array.isArray(list));
+  const problems = runJson(["insight", "problems", "--limit", "3"]);
+  assert.ok(Array.isArray(problems.items));
+  assert.ok(problems.items.length <= 3);
+  const rec = runJson(["insight", "recommendation"]);
+  assert.ok(rec === null || typeof rec === "object");
+});
+
+test("agent records / analyses 查询", () => {
+  const records = runJson(["agent", "records", "1"]);
+  assert.ok(Array.isArray(records));
+  const analyses = runJson(["agent", "analyses", "1"]);
+  assert.ok(Array.isArray(analyses) && analyses.length > 0, "离线库应带解析缓存");
+  const generated = runJson(["agent", "analyses", "1", "--kind", "generated"]);
+  assert.ok(Array.isArray(generated));
+});
+
+test("auth logout 清本地会话", () => {
+  const out = runJson(["auth", "logout"]);
+  assert.equal(out.ok, true);
+});
+
+test("依赖 LLM 的 mutation 参数校验错误路径", () => {
+  const cases = [
+    [["agent", "locate", "1"], /--analysis|审题/],
+    [["agent", "analyses", "1", "--kind", "bogus"], /--kind/],
+    [["agent", "solve", "1", "--analysis", '@[{"qNo":1}]'], /--locate/],
+    [["insight", "batch"], /--ids/],
+    [["insight", "save"], /--content/],
+    [["channel", "bind"], /--role|--channel/],
+    [["channel", "resolve"], /--role/],
+    [["method", "assoc-image", "1"], /--type|--kind/],
+    [["user", "bogus"], /未知 user/],
+  ];
+  for (const [args, pattern] of cases) {
+    const res = invoke(args);
+    assert.notEqual(res.status, 0, `${args.join(" ")} 应以非 0 退出`);
+    assert.match(`${res.stderr}${res.stdout}`, pattern, `${args.join(" ")} 错误信息应可读`);
+  }
+});
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\n${results.length - failed.length}/${results.length} 通过，临时目录 ${home}`);
 if (failed.length) {

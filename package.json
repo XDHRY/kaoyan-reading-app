@@ -22,7 +22,8 @@
     "db:offline": "node scripts/build-offline-full.mjs",
     "cli": "node scripts/kaoyan-cli.mjs",
     "cli:build": "node scripts/build-cli.mjs",
-    "cli:test": "npm run cli:build && node scripts/test-cli.mjs",
+    "cli:coverage": "node scripts/check-cli-coverage.mjs",
+    "cli:test": "npm run cli:build && node scripts/check-cli-coverage.mjs && node scripts/test-cli.mjs",
     "build:full": "npm run db:offline && npm run build && npm run cli:build",
     "shots:cli": "node scripts/capture-cli-screenshot.mjs",
     "cli:test:llm": "node scripts/test-cli-llm.mjs"
