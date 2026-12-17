@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../queries/connection";
-import { pipelineJobs, methodClauses, analyses, type PipelineJob } from "@db/schema";
+import { pipelineJobs, analyses, type PipelineJob } from "@db/schema";
 import { buildMethodContext } from "./methodKnowledge";
+import { enforceQualityGate, buildRepairPrompt, getValidClauseIds, type QualityIssue } from "./qualityGate";
 import {
   loadContent,
   passageTextOf,
@@ -21,7 +22,7 @@ const STAGE_ORDER = ["structure", "question", "locate", "solve", "crosscheck"];
 
 /** 用户控制信号：暂停/停止（执行器在阶段检查点识别后安静退出，产物已落库不丢） */
 class ControlSignal extends Error {
-  control: "paused" | "cancelled";
+  readonly control: "paused" | "cancelled";
   constructor(control: "paused" | "cancelled") {
     super(control);
     this.control = control;
@@ -36,17 +37,7 @@ const JOB_DEADLINE_MS = 25 * 60 * 1000;
  * 防止单次调用超过僵尸判定窗口（10min）时，健康任务被误判为僵尸 */
 const HEARTBEAT_TICK_MS = 60 * 1000;
 
-/** methodRefs 服务端校验：剔除幻觉条款 ID */
-async function sanitizeMethodRefs(solved: Record<string, unknown>[]): Promise<void> {
-  const db = getDb();
-  const valid = new Set((await db.select({ id: methodClauses.clauseId }).from(methodClauses)).map((r) => r.id));
-  for (const item of solved) {
-    const refs = item.methodRefs as { clauseId?: string }[] | undefined;
-    if (Array.isArray(refs)) {
-      item.methodRefs = refs.filter((r) => r.clauseId && valid.has(r.clauseId));
-    }
-  }
-}
+
 
 async function save(jobId: number, patch: Partial<PipelineJob>) {
   const db = getDb();
@@ -249,8 +240,82 @@ export async function runPipelineJob(jobId: number): Promise<void> {
                 : `校验留疑（不重跑，供学生参考）：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
           },
         ];
+        // —— 质量门 v6：写入档案前服务端校验 ——
+        // ① methodRefs 只许引用知识库真实条款 ID（虚构 ID 就地剔除，禁止入库）；
+        // ② 定位契约：matchedTerms 必须逐字摘录自所引段落，paraNos 必须在文内。
+        const locateArr2 = (payload.locate ?? []) as Record<string, unknown>[];
+        const firstGate = await enforceQualityGate({ items: solvedItems, locate: locateArr2, paragraphs: content.paragraphs });
+
+        // —— 定向修复（逐题、限次）：校验官打回的 solve 问题 + 质量门定位违规，逐题最多重修 1 次 ——
+        const reviewIssues = (Array.isArray(reviewData.issues) ? reviewData.issues : []) as Record<string, unknown>[];
+        const flagged = new Map<number, QualityIssue[]>();
+        for (const raw of reviewIssues) {
+          const it = raw as Partial<QualityIssue> & { stage?: string };
+          if (it && typeof it.qNo === "number") {
+            const where = String(it.stage ?? it.field ?? "");
+            if (where.includes("solve") || where.includes("locate") || where.includes("定位") || where.includes("解题")) {
+              const issue: QualityIssue = { qNo: it.qNo, field: it.field ?? where, detail: it.detail ?? "" };
+              const list = flagged.get(it.qNo) ?? [];
+              list.push(issue);
+              flagged.set(it.qNo, list);
+            }
+          }
+        }
+        for (const g of firstGate.locateIssues) {
+          const list = flagged.get(g.qNo) ?? [];
+          list.push(g);
+          flagged.set(g.qNo, list);
+        }
+        if (flagged.size > 0) {
+          const validIds = [...(await getValidClauseIds())];
+          const qaArr2 = (payload.qAnalysis ?? []) as Record<string, unknown>[];
+          for (const [qNo, issues] of flagged) {
+            const q = content.questions.find((x) => x.qNo === qNo);
+            if (!q) continue;
+            const repair = await chatJson<Record<string, unknown>>(
+              "agent_solver",
+              solverSystem + "\n\n你正在修复校验未通过的一题。只重修这一题，逐条改正指出的问题，其余保持。",
+              buildRepairPrompt({
+                text,
+                qNo: q.qNo,
+                stem: q.stem,
+                options: q.options,
+                qaItem: qaArr2.find((x) => Number(x.qNo) === q.qNo) ?? {},
+                locateItem: locateArr2.find((x) => Number(x.qNo) === q.qNo) ?? {},
+                issues,
+                validIds,
+              }),
+              { maxTokens: 8192, userId: uid },
+            );
+            const fixed = extractItems(repair.data as unknown as Record<string, unknown>, "修复结果")[0];
+            if (fixed && typeof fixed === "object") {
+              (fixed as Record<string, unknown>).qNo = q.qNo;
+              solvedItems[solvedItems.findIndex((s) => Number(s.qNo) === q.qNo)] = fixed as Record<string, unknown>;
+              solveParts[String(q.qNo)] = fixed as Record<string, unknown>;
+              lastModel = repair.model;
+              trace.push({ stage: "repair", ok: true, note: `第${q.qNo}题定向修复 1 次（${issues.length} 项）` });
+              await save(jobId, { payload });
+            } else {
+              trace.push({ stage: "repair", ok: false, note: `第${q.qNo}题修复输出为空，保留原答案` });
+            }
+          }
+          // 修复后复检：再跑一遍质量门（条款 ID 清洗 + 定位契约）
+          await enforceQualityGate({ items: solvedItems, locate: locateArr2, paragraphs: content.paragraphs });
+        }
+
+        const finalGate = await enforceQualityGate({ items: solvedItems, locate: locateArr2, paragraphs: content.paragraphs });
+        const qualityPass = finalGate.locateIssues.length === 0;
+        payload.qualityGate = {
+          pass: qualityPass,
+          issues: finalGate.locateIssues,
+          strippedRefs: firstGate.strippedRefs,
+          note: qualityPass
+            ? firstGate.locateIssues.length || firstGate.strippedRefs
+              ? "定位契约与条款引用已修正"
+              : "全部通过"
+            : "定位证据仍不合规，供学生参考，判分不受影响",
+        };
         const solveData = { items: solvedItems };
-        await sanitizeMethodRefs(solveData.items);
         payload.solved = solveData.items;
         payload.review = reviewData;
         payload.trace = trace;
@@ -339,6 +404,8 @@ export async function runPipelineJob(jobId: number): Promise<void> {
         .filter(Boolean)
         .join(" | ")}`,
     });
+    // 质量门结果随产物落库（status 保持 done——枚举加值需 DDL 迁移，违反本批约束；
+    // "校验未通过/需要重试"由前端与状态接口依据 payload.qualityGate.pass 派生显示，判分不受影响）
     await save(jobId, { status: "done", stage: "done", payload, stages });
   } catch (e) {
     if (e instanceof ControlSignal) {

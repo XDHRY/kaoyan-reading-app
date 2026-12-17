@@ -13,7 +13,10 @@ export function BrushTitle({
   as?: "h1" | "h2" | "h3" | "span";
 }) {
   return (
-    <Tag className={`relative inline-block font-bold ${className}`} style={{ fontFamily: "var(--font-zh)" }}>
+    <Tag
+      className={`relative inline-block ${className}`}
+      style={{ fontFamily: "var(--font-brush)", fontWeight: 400, letterSpacing: "0.045em" }}
+    >
       <svg
         className="absolute left-0 bottom-0 w-full"
         style={{ height: "0.42em", zIndex: 0 }}
@@ -84,7 +87,7 @@ export function PaperCard({
     <div
       id={id}
       onClick={onClick}
-      className={`${frame ? "book-frame" : "border border-[var(--line)]"} bg-[var(--paper)] rounded-[2px] ${onClick ? "cursor-pointer hover:border-[var(--ink-2)] transition-colors" : ""} ${className}`}
+      className={`paper-panel ${frame ? "book-frame" : "border border-[var(--line)]"} bg-[var(--paper)] rounded-[2px] ${onClick ? "cursor-pointer hover:border-[var(--ink-2)] transition-colors" : ""} ${className}`}
     >
       {children}
     </div>

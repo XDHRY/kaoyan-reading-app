@@ -82,14 +82,14 @@ def main():
     if "--kind" in args: kind = args[args.index("--kind")+1]
     if "--ref" in args: ref = int(args[args.index("--ref")+1])
 
-    r = call("auth.login", {"name": "admin", "password": "CHANGE_ME_ADMIN_PASS"}, method="POST")
+    r = call("auth.login", {"name": "admin", "password": "KyAdmin#2026!"}, method="POST")
     AT = r["token"]
 
     # 查段落数（供结构覆盖检查）
     if kind == "exam":
         try:
-            ps = call("passage.detail", {"id": ref}, method="GET")
-            para_count = len(ps.get("passage", {}).get("paragraphs", [])) if ps else 0
+            ps = call("content.detail", {"id": ref}, method="GET")
+            para_count = len(ps.get("paragraphs", [])) if ps else 0
         except Exception:
             para_count = 0
     else:
@@ -132,10 +132,8 @@ def main():
         print(f" {mark} {item}" + (f" — {note}" if note and not ok else ""))
     print(f"\n总评：{passed}/{total}" + ("  全部达标 🎉" if passed == total else ""))
     # 导出完整产物供人工品读
-    import os
-    out = os.path.join(os.environ.get("TEMP", "."), f"quality_{kind}_{ref}.json")
-    with open(out, "w", encoding="utf-8") as f:
+    with open(f"/tmp/quality_{kind}_{ref}.json", "w") as f:
         json.dump(p, f, ensure_ascii=False, indent=1)
-    print(f"完整产物已存 {out}")
+    print(f"完整产物已存 /tmp/quality_{kind}_{ref}.json")
 
 main()

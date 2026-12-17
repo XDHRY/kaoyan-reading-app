@@ -1,11 +1,18 @@
 import { z } from "zod";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { methodClauses, sentenceAnalyses, analyses } from "@db/schema";
-import { callChat, callImage, resolveBinding } from "./channelRouter";
+import { callChat, callImage, resolveBinding, type ResolvedBinding } from "./channelRouter";
 import { buildMethodContext } from "./lib/methodKnowledge";
 import { loadContent, passageTextOf, chatJson, promptOf } from "./lib/agentCore";
+import {
+  assocDataUrl,
+  materializeAssocImage,
+  materializeLegacyDataUrl,
+  readAssocImage,
+  saveAssocImage,
+} from "./lib/assocImageStore";
 
 const SENTENCE_PARSE_FALLBACK = `你是考研英语长难句拆解教练，面向零基础学生。你的拆解会被直接展示，学生要靠它在考场上独立拆掉任何长难句——所以每一步都必须可操作、可复现，不许出现"凭感觉"的切分。
 严格按"三步拆分法"拆解给定句子：
@@ -31,6 +38,80 @@ const SENTENCE_PARSE_FALLBACK = `你是考研英语长难句拆解教练，面�
 7. 所有英文术语必须附中文翻译，如 attributive clause（定语从句）。`;
 
 const kindEnum = z.enum(["exam", "generated"]).default("exam");
+
+const assocMetaSchema = z.object({
+  scene: z.object({
+    conceptEn: z.string().min(1),
+    elementsEn: z.array(z.string()).default([]),
+    relationsEn: z.array(z.string()).default([]),
+    captionZh: z.string().default(""),
+  }),
+  vocab: z.object({
+    terms: z.array(z.object({ en: z.string().min(1), zh: z.string() })).default([]),
+    links: z.array(z.object({ from: z.string(), to: z.string(), relation: z.string(), zh: z.string().optional() })).default([]),
+    captionZh: z.string().default(""),
+  }),
+});
+type AssocMeta = z.infer<typeof assocMetaSchema>;
+type AssocStage = "cache_read" | "load_content" | "assoc_meta" | "image_generate" | "cache_write";
+interface AssocRoute {
+  channelId: number;
+  channelName: string;
+  model: string;
+  source: string;
+}
+interface AssocLink {
+  from: string;
+  to: string;
+  relation: string;
+  zh?: string;
+}
+interface AssocImageResult {
+  image: string | null;
+  cached: boolean;
+  stage: AssocStage | null;
+  reason: string | null;
+  channelName: string | null;
+  model: string | null;
+  captionZh: string;
+  links: AssocLink[];
+  routes: { assocMeta: AssocRoute | null; image: AssocRoute | null };
+  sizeBytes: number | null;
+}
+
+function safeAssocReason(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : fallback;
+  return (raw || fallback)
+    .replace(/Bearer\s+\S+/gi, "Bearer [已隐藏]")
+    .replace(/sk-[A-Za-z0-9_-]+/g, "[已隐藏]")
+    .replace(/[\r\n]+/g, " ")
+    .slice(0, 800);
+}
+
+function routeOf(resolved: ResolvedBinding): AssocRoute {
+  return {
+    channelId: resolved.channel.id,
+    channelName: resolved.channel.name,
+    model: resolved.model,
+    source: resolved.source ?? "unknown",
+  };
+}
+
+function assocResult(patch: Partial<AssocImageResult> = {}): AssocImageResult {
+  return {
+    image: null,
+    cached: false,
+    stage: null,
+    reason: null,
+    channelName: null,
+    model: null,
+    captionZh: "",
+    links: [],
+    routes: { assocMeta: null, image: null },
+    sizeBytes: null,
+    ...patch,
+  };
+}
 
 export const methodRouter = createRouter({
   /** 方法条款库（SOP 页 / 方法应用卡展示） */
@@ -115,102 +196,193 @@ export const methodRouter = createRouter({
    *  两层缓存：提炼结果（assoc-meta）与成图（assoc-image-{type}）都按篇章缓存。 */
   assocImage: privateQuery
     .input(z.object({ kind: kindEnum, refId: z.number(), type: z.enum(["scene", "vocab"]) }))
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input }): Promise<AssocImageResult> => {
       const db = getDb();
+      const uid = ctx.user.id;
       const imgKey = `assoc-image-${input.type}`;
-      const cached = await db.query.analyses.findFirst({
-        where: and(
-          eq(analyses.source, input.kind),
-          eq(analyses.passageId, input.refId),
-          eq(analyses.modelUsed, imgKey),
-        ),
-      });
-      if (cached) {
-        const p = cached.payload as { image?: string; captionZh?: string; links?: unknown };
-        if (p.image) return { image: p.image, captionZh: p.captionZh ?? "", links: p.links ?? [], cached: true };
-      }
-      const content = await loadContent(input.kind, input.refId);
-      const text = passageTextOf(content.paragraphs);
-      const uid = ctx.user?.id;
-
-      // 第一层：精确提炼视觉素材（元素 + 关系），按篇章缓存
-      const meta = await db.query.analyses.findFirst({
-        where: and(
-          eq(analyses.source, input.kind),
-          eq(analyses.passageId, input.refId),
-          eq(analyses.modelUsed, "assoc-meta"),
-        ),
-      });
-      let metaPayload = meta?.payload as AssocMeta | undefined;
-      if (!metaPayload?.scene || !metaPayload?.vocab) {
-        const system = await promptOf("agent_assoc", ASSOC_META_FALLBACK, uid);
-        const { data } = await chatJson<AssocMeta>(
-          "agent_assoc",
-          system,
-          `文章标题：${content.title}\n\n${text}`,
-          { maxTokens: 4096, userId: uid },
-        );
-        metaPayload = data;
-        await db.insert(analyses).values({
-          source: input.kind,
-          passageId: input.refId,
-          payload: data as unknown as Record<string, unknown>,
-          modelUsed: "assoc-meta",
+      const routes: AssocImageResult["routes"] = { assocMeta: null, image: null };
+      const cacheWarnings: string[] = [];
+      const fail = (stage: AssocStage, reason: string, resolved?: ResolvedBinding | null) =>
+        assocResult({
+          stage,
+          reason,
+          channelName: resolved?.channel.name ?? null,
+          model: resolved?.model ?? null,
+          routes,
         });
+
+      // 图片缓存：新记录只存文件引用；旧 data URL/远程 URL 原样兼容，不迁移、不清空。
+      let cached: typeof analyses.$inferSelect | undefined;
+      try {
+        cached = await db.query.analyses.findFirst({
+          where: and(
+            eq(analyses.source, input.kind),
+            eq(analyses.passageId, input.refId),
+            eq(analyses.modelUsed, imgKey),
+          ),
+          orderBy: desc(analyses.id),
+        });
+      } catch (e) {
+        return fail("cache_read", `联想图缓存读取失败：${safeAssocReason(e, "数据库读取异常")}`);
+      }
+      if (cached) {
+        try {
+          const p = cached.payload as {
+            image?: unknown;
+            imageRef?: unknown;
+            captionZh?: unknown;
+            links?: unknown;
+          };
+          const material = typeof p.imageRef === "string" && p.imageRef
+            ? await readAssocImage(p.imageRef)
+            : typeof p.image === "string" && p.image.startsWith("data:")
+              ? materializeLegacyDataUrl(p.image)
+              : typeof p.image === "string" && p.image
+                ? await materializeAssocImage({ url: p.image })
+                : null;
+          if (material) {
+            return assocResult({
+              image: assocDataUrl(material),
+              cached: true,
+              captionZh: typeof p.captionZh === "string" ? p.captionZh : "",
+              links: Array.isArray(p.links) ? p.links as AssocLink[] : [],
+              sizeBytes: material.bytes.length,
+            });
+          }
+        } catch {
+          // 损坏/过期的历史缓存按未命中处理；保留旧行，新生成记录会成为最新缓存。
+        }
       }
 
-      // 第二层：按类型组装精确提示词（关系优先，不锁风格）
-      const scene = metaPayload.scene;
-      const vocab = metaPayload.vocab;
-      const prompt =
-        input.type === "scene"
-          ? [
-              "One single coherent editorial illustration showing this exact scene:",
-              scene.conceptEn,
-              `Must-include elements: ${(scene.elementsEn ?? []).join("; ")}.`,
-              `The composition MUST visually express these relationships: ${(scene.relationsEn ?? []).join("; ")}.`,
-              "Flat modern editorial illustration, clear visual hierarchy, muted warm palette, clean shapes, generous negative space, absolutely no text or letters, no watermark.",
-            ].join(" ")
-          : [
-              "A clean labeled concept-map diagram (mind map) on plain paper-white background.",
-              `Nodes (draw each as a small rounded box with this exact English label): ${(vocab.terms ?? []).map((t) => t.en).join("; ")}.`,
-              `Edges (draw arrows with these exact relation labels): ${(vocab.links ?? []).map((l) => `${l.from} --${l.relation}--> ${l.to}`).join("; ")}.`,
-              "Every node label and every edge label must be rendered as legible short English text. Minimal flat design, black ink lines, one accent color for edge labels, no decoration, no watermark.",
-            ].join(" ");
-
-      const resolved = await resolveBinding("default_image", "image", uid);
-      if (!resolved) return { image: null, reason: "未配置绘图渠道" };
+      let content: Awaited<ReturnType<typeof loadContent>>;
       try {
-        const img = await callImage(resolved.channel, resolved.model, prompt);
-        const dataUrl = img.b64 ? `data:image/png;base64,${img.b64}` : img.url ? img.url : null;
-        const captionZh = input.type === "scene" ? (scene.captionZh ?? "") : (vocab.captionZh ?? "");
-        const links =
-          input.type === "vocab"
-            ? (vocab.links ?? []).map((l) => ({ from: l.from, to: l.to, relation: l.relation, zh: l.zh }))
-            : [];
-        if (dataUrl) {
+        content = await loadContent(input.kind, input.refId);
+      } catch (e) {
+        return fail("load_content", `篇章内容读取失败：${safeAssocReason(e, "无法读取篇章")}`);
+      }
+      const text = passageTextOf(content.paragraphs);
+
+      // 第一层：精确提炼视觉素材（元素 + 关系），按篇章缓存。
+      let meta: typeof analyses.$inferSelect | undefined;
+      try {
+        meta = await db.query.analyses.findFirst({
+          where: and(
+            eq(analyses.source, input.kind),
+            eq(analyses.passageId, input.refId),
+            eq(analyses.modelUsed, "assoc-meta"),
+          ),
+          orderBy: desc(analyses.id),
+        });
+      } catch (e) {
+        return fail("cache_read", `视觉素材缓存读取失败：${safeAssocReason(e, "数据库读取异常")}`);
+      }
+      const cachedMeta = meta ? assocMetaSchema.safeParse(meta.payload) : null;
+      let metaPayload: AssocMeta | undefined = cachedMeta?.success ? cachedMeta.data : undefined;
+      if (!metaPayload) {
+        let textResolved: ResolvedBinding | null = null;
+        try {
+          textResolved = await resolveBinding("agent_assoc", "chat", uid);
+          if (!textResolved) throw new Error("agent_assoc 没有可用的文本渠道，请配置个人精确绑定或个人 default_chat");
+          routes.assocMeta = routeOf(textResolved);
+          const system = await promptOf("agent_assoc", ASSOC_META_FALLBACK, uid);
+          const { data } = await chatJson<unknown>(
+            "agent_assoc",
+            system,
+            `文章标题：${content.title}\n\n${text}`,
+            { maxTokens: 4096, userId: uid, resolved: textResolved },
+          );
+          const parsed = assocMetaSchema.safeParse(data);
+          if (!parsed.success) throw new Error("文本模型返回的视觉素材结构不完整（需要 scene 与 vocab）");
+          metaPayload = parsed.data;
+        } catch (e) {
+          return fail("assoc_meta", safeAssocReason(e, "视觉素材提炼失败"), textResolved);
+        }
+        try {
           await db.insert(analyses).values({
             source: input.kind,
             passageId: input.refId,
-            payload: { kind: imgKey, image: dataUrl, captionZh, links },
-            modelUsed: imgKey,
+            payload: metaPayload as Record<string, unknown>,
+            modelUsed: "assoc-meta",
           });
+        } catch (e) {
+          cacheWarnings.push(`视觉素材缓存写入失败：${safeAssocReason(e, "数据库写入异常")}`);
         }
-        return { image: dataUrl, captionZh, links, cached: false };
-      } catch (e) {
-        return { image: null, reason: e instanceof Error ? e.message.slice(0, 120) : "绘图失败" };
       }
+
+      // 第二层：按类型组装精确提示词（关系优先，不锁风格）。
+      const scene = metaPayload.scene;
+      const vocab = metaPayload.vocab;
+      const prompt = input.type === "scene"
+        ? [
+            "One single coherent editorial illustration showing this exact scene:",
+            scene.conceptEn,
+            `Must-include elements: ${scene.elementsEn.join("; ")}.`,
+            `The composition MUST visually express these relationships: ${scene.relationsEn.join("; ")}.`,
+            "Flat modern editorial illustration, clear visual hierarchy, muted warm palette, clean shapes, generous negative space, absolutely no text or letters, no watermark.",
+          ].join(" ")
+        : [
+            "A clean labeled concept-map diagram (mind map) on plain paper-white background.",
+            `Nodes (draw each as a small rounded box with this exact English label): ${vocab.terms.map((t) => t.en).join("; ")}.`,
+            `Edges (draw arrows with these exact relation labels): ${vocab.links.map((l) => `${l.from} --${l.relation}--> ${l.to}`).join("; ")}.`,
+            "Every node label and every edge label must be rendered as legible short English text. Minimal flat design, black ink lines, one accent color for edge labels, no decoration, no watermark.",
+          ].join(" ");
+
+      let imageResolved: ResolvedBinding | null = null;
+      try {
+        imageResolved = await resolveBinding("default_image", "image", uid);
+      } catch (e) {
+        return fail("image_generate", `绘图画布路由解析失败：${safeAssocReason(e, "绑定解析异常")}`);
+      }
+      if (!imageResolved) {
+        return fail("image_generate", "未配置可用的 default_image 绘图渠道，请先在设置中心绑定个人绘图渠道");
+      }
+      routes.image = routeOf(imageResolved);
+      // 只记录渠道 ID、名称、模型与来源，不记录密钥、提示词或图片内容。
+      console.log(
+        `[assocImage] ${input.kind}/${input.refId}/${input.type} ` +
+        `meta=${routes.assocMeta ? `${routes.assocMeta.source}:${routes.assocMeta.channelId}/${routes.assocMeta.model}` : "cache"} ` +
+        `image=${routes.image.source}:${routes.image.channelId}/${routes.image.model}`,
+      );
+
+      const captionZh = input.type === "scene" ? scene.captionZh : vocab.captionZh;
+      const links: AssocLink[] = input.type === "vocab"
+        ? vocab.links.map((l) => ({ from: l.from, to: l.to, relation: l.relation, zh: l.zh }))
+        : [];
+      let material: Awaited<ReturnType<typeof materializeAssocImage>>;
+      try {
+        const img = await callImage(imageResolved.channel, imageResolved.model, prompt);
+        material = await materializeAssocImage(img);
+      } catch (e) {
+        return fail("image_generate", safeAssocReason(e, "绘图渠道调用失败"), imageResolved);
+      }
+      const dataUrl = assocDataUrl(material);
+
+      // 文件落盘与 DB 引用写入同属 cache_write；失败仍返回已生成图片，绝不吞图。
+      try {
+        const stored = await saveAssocImage(material);
+        await db.insert(analyses).values({
+          source: input.kind,
+          passageId: input.refId,
+          payload: { kind: imgKey, ...stored, captionZh, links },
+          modelUsed: imgKey,
+        });
+      } catch (e) {
+        cacheWarnings.push(`图片缓存写入失败：${safeAssocReason(e, "存储写入异常")}`);
+      }
+      return assocResult({
+        image: dataUrl,
+        cached: false,
+        stage: cacheWarnings.length ? "cache_write" : null,
+        reason: cacheWarnings.length ? cacheWarnings.join("；") : null,
+        channelName: imageResolved.channel.name,
+        model: imageResolved.model,
+        captionZh,
+        links,
+        routes,
+        sizeBytes: material.bytes.length,
+      });
     }),
 });
-
-interface AssocMeta {
-  scene: { conceptEn: string; elementsEn?: string[]; relationsEn?: string[]; captionZh?: string };
-  vocab: {
-    terms?: { en: string; zh: string }[];
-    links?: { from: string; to: string; relation: string; zh?: string }[];
-    captionZh?: string;
-  };
-}
 
 const ASSOC_META_FALLBACK = `你是考研英语阅读的教学设计师，擅长"以图助记"。给定一篇考研阅读文章，提炼两份视觉联想素材。
 输出 JSON：

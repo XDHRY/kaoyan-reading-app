@@ -6,6 +6,7 @@ import { getDb } from "./queries/connection";
 import { passages, questions, analyses, practiceRecords, generatedSets, wrongItems, pipelineJobs, siteSettings, answerDiffs } from "@db/schema";
 import { buildMethodContext } from "./lib/methodKnowledge";
 import { runPipelineJob } from "./lib/pipelineRunner";
+import { enforceQualityGate, buildRepairPrompt, getValidClauseIds, type QualityIssue } from "./lib/qualityGate";
 import { loadContent, normalizeGenerated, chatJson, promptOf, officialOf, passageTextOf, extractItems, buildLocateContext, FALLBACK_PROMPTS } from "./lib/agentCore";
 import { ERROR_TYPES } from "@contracts/constants";
 import { rateLimit } from "./lib/rate";
@@ -176,6 +177,18 @@ export const agentRouter = createRouter({
         orderBy: desc(pipelineJobs.id),
       });
       if (paused) return { jobId: paused.id, reused: true };
+      // 刚失败（10 分钟内）的同内容任务：交还原任务走「重试」断点续跑，防连点重复开新任务重复烧额度
+      const recentError = await db.query.pipelineJobs.findFirst({
+        where: and(
+          eq(pipelineJobs.userId, ctx.user.id),
+          eq(pipelineJobs.kind, input.kind),
+          eq(pipelineJobs.refId, input.refId),
+          eq(pipelineJobs.status, "error"),
+          gt(pipelineJobs.updatedAt, new Date(Date.now() - 10 * 60_000)),
+        ),
+        orderBy: desc(pipelineJobs.id),
+      });
+      if (recentError) return { jobId: recentError.id, reused: true };
       // 离线模式：预置解析缓存水合任务产物（无缓存则走正常 LLM 流程，离线会以任务错误形态暴露）
       const hydrated = ctx.offline
         ? await offlineHydratePayload(input.kind, input.refId, input.answers)
@@ -509,6 +522,72 @@ export const agentRouter = createRouter({
         ok: pass,
         note: pass ? "校验通过" : `校验留疑（不重跑，供学生参考）：${JSON.stringify(reviewData.issues ?? []).slice(0, 200)}`,
       });
+      // —— 质量门 v6（与流水线同源）：虚构条款 ID 就地剔除 + 定位契约校验 ——
+      const firstGate = await enforceQualityGate({ items: solveItems, locate: input.locateResult, paragraphs: passage.paragraphs });
+
+      // —— 定向修复（逐题、限 1 次）：校验官打回的 solve/locate 问题 + 质量门定位违规 ——
+      const reviewIssues = (Array.isArray(reviewData.issues) ? reviewData.issues : []) as Record<string, unknown>[];
+      const flagged = new Map<number, QualityIssue[]>();
+      for (const raw of reviewIssues) {
+        const it = raw as Partial<QualityIssue> & { stage?: string };
+        if (it && typeof it.qNo === "number") {
+          const where = String(it.stage ?? it.field ?? "");
+          if (where.includes("solve") || where.includes("locate") || where.includes("定位") || where.includes("解题")) {
+            const issue: QualityIssue = { qNo: it.qNo, field: it.field ?? where, detail: it.detail ?? "" };
+            const list = flagged.get(it.qNo) ?? [];
+            list.push(issue);
+            flagged.set(it.qNo, list);
+          }
+        }
+      }
+      for (const g of firstGate.locateIssues) {
+        const list = flagged.get(g.qNo) ?? [];
+        list.push(g);
+        flagged.set(g.qNo, list);
+      }
+      if (flagged.size > 0) {
+        const validIds = [...(await getValidClauseIds())];
+        for (const [qNo, issues] of flagged) {
+          const q = qs.find((x) => x.qNo === qNo);
+          if (!q) continue;
+          const repair = await chatJson<Record<string, unknown>>(
+            "agent_solver",
+            solverSystem + "\n\n你正在修复校验未通过的一题。只重修这一题，逐条改正指出的问题，其余保持。",
+            buildRepairPrompt({
+              text: passageText(passage),
+              qNo: q.qNo,
+              stem: q.stem,
+              options: q.options,
+              qaItem: input.questionAnalysis.find((x) => Number(x.qNo) === q.qNo) ?? {},
+              locateItem: input.locateResult.find((x) => Number(x.qNo) === q.qNo) ?? {},
+              issues,
+              validIds,
+            }),
+            { maxTokens: 8192, userId: uid },
+          );
+          const fixed = extractItems(repair.data, "修复结果")[0];
+          if (fixed && typeof fixed === "object") {
+            (fixed as Record<string, unknown>).qNo = q.qNo;
+            solveItems[solveItems.findIndex((s) => Number(s.qNo) === q.qNo)] = fixed as Record<string, unknown>;
+            lastModel = repair.model;
+            trace.push({ stage: "repair", ok: true, note: `第${q.qNo}题定向修复 1 次（${issues.length} 项）` });
+          } else {
+            trace.push({ stage: "repair", ok: false, note: `第${q.qNo}题修复输出为空，保留原答案` });
+          }
+        }
+        await enforceQualityGate({ items: solveItems, locate: input.locateResult, paragraphs: passage.paragraphs });
+      }
+
+      const finalGate = await enforceQualityGate({ items: solveItems, locate: input.locateResult, paragraphs: passage.paragraphs });
+      const qualityGate = {
+        pass: finalGate.locateIssues.length === 0,
+        issues: finalGate.locateIssues,
+        strippedRefs: firstGate.strippedRefs,
+        note:
+          finalGate.locateIssues.length === 0
+            ? "定位契约与条款引用已校验"
+            : "定位证据不合规，供学生参考，判分不受影响",
+      };
       const solveData: { items: unknown[] } = { items: solveItems };
 
       // 用户答案对错判定：官方答案为唯一基准，AI 答案仅作降级
@@ -529,6 +608,7 @@ export const agentRouter = createRouter({
         trace,
         verdicts,
         model: lastModel,
+        qualityGate,
       };
     }),
 
@@ -553,6 +633,27 @@ export const agentRouter = createRouter({
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
       const uid = ctx.user.id;
+      // 质量门 v6：payload 由客户端上传——methodRefs 条款 ID 与定位契约入库前再校验一遍
+      // （服务端为唯一事实源，杜绝伪造/幻觉条款落库）
+      if (Array.isArray(input.payload.solved) && input.payload.solved.length > 0) {
+        const content = await loadContent(input.kind, input.passageId);
+        const gate = await enforceQualityGate({
+          items: input.payload.solved as Record<string, unknown>[],
+          locate: (input.payload.locate as Record<string, unknown>[] | undefined) ?? [],
+          paragraphs: content.paragraphs,
+        });
+        if (gate.strippedRefs > 0 || gate.locateIssues.length > 0) {
+          input.payload = {
+            ...input.payload,
+            qualityGate: {
+              pass: gate.locateIssues.length === 0,
+              issues: gate.locateIssues,
+              strippedRefs: gate.strippedRefs,
+              note: "入库前服务端校验修正",
+            },
+          };
+        }
+      }
       if (!input.skipAnalysis) {
         await db.insert(analyses).values({
           source: input.kind,

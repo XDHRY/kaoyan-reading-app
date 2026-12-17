@@ -1,5 +1,7 @@
-## Unreleased — 精简 CLI · 离线数据修复 · 文档对齐
+## Unreleased — 合并 main 视觉线 + feat 离线/CLI/安全线
 
+- **历史线并集**：以 `feat/offline-cli` 的离线直跑 / 精简 CLI / 安全加固为基线，合并 `main` 的电影级山水长卷、18 张 AI 古风真迹、联想图 `assocImageStore`、质量门 `qualityGate` 与 `channel.testImage`；两条无共同祖先的历史线在 `integration/unified` 完成并集。
+- **后端取新**：联想图管线、质量门 v6（methodRefs 白名单 + 定位契约 + 定向修复）、绘图响应严格校验与 `partial` 自检语义取 main；SQLite 先查后改、`updatedAt` 手动刷新、CapacitorHttp / `redirect:"error"`、`channelPolicy` SSRF/CORS 白名单保留 feat。
 - **新增精简 CLI**（`npm run cli`）：复用离线 caller + SQLite，支持体检、真题、判分、统计、五段式解析流水线、错题/生词/作文、备份导入、任意 tRPC 端点直调与 LLM 渠道调试；`--json` 机器可读，`--ephemeral`/`--readonly` 隔离。
 - **CLI 批量能力**：`practice batch` 支持 `--official` / `--answers-file` / `--dry-run`，一次跑完整库判分；`pipeline batch` 逐篇跑解析并汇总成功/失败，适合云电脑大规模调试。
 - **CLI 作文草稿全流程**：`essay draft-start/outline/write/write-all/revise-outline/revise-para/confirm-para/status/finish/remove` 与 `essay material-save/material-remove`，与 App 的接力写作共用同一状态机。

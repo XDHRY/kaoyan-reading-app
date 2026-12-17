@@ -46,6 +46,10 @@ async function main() {
             build.onResolve({ filter: /^@db\/schema$/ }, () => ({
               path: path.join(ROOT, "api", "db", "schema-sqlite.ts"),
             }));
+            // 与 vite 离线别名一致：assocImageStore 依赖 node:fs/pngjs，浏览器路径换成替身。
+            build.onResolve({ filter: /assocImageStore$/ }, () => ({
+              path: path.join(ROOT, "src", "offline", "shim-assoc-image-store.ts"),
+            }));
           },
         },
       ],

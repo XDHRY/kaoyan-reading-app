@@ -16,6 +16,7 @@ export const BINDING_ROLES = [
   { id: "default_image", name: "全局默认绘图", kind: "image" },
   ...AGENT_ROLES.map((r) => ({ id: r.id, name: r.name, kind: "chat" as const })),
   { id: "sentence_parser", name: "拆句教练", kind: "chat" },
+  { id: "agent_assoc", name: "联想图教学设计师", kind: "chat" },
   { id: "vocab_lookup", name: "查词词典", kind: "chat" },
   { id: "agent_diff", name: "命题研究员", kind: "chat" },
   { id: "agent_analyst", name: "错因分析师", kind: "chat" },

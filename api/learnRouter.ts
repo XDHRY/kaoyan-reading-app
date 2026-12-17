@@ -5,6 +5,7 @@ import { createRouter, publicQuery, privateQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { users, vocabItems, wrongItems, passages } from "@db/schema";
 import { resolveBinding, callChat, callImage } from "./channelRouter";
+import { assocDataUrl, materializeAssocImage } from "./lib/assocImageStore";
 
 /** 用户（轻量昵称制）：只暴露安全字段，凭证哈希绝不出库 */
 export const userRouter = createRouter({
@@ -120,8 +121,7 @@ ${input.context ? `出处原句：${input.context.slice(0, 500)}` : ""}
       "One clear central visual metaphor, sumi-e brush strokes, single vermilion seal stamp, generous negative space, no text, no photorealism.",
     ].join(" ");
     const img = await callImage(resolved.channel, resolved.model, prompt);
-    const dataUrl = img.b64 ? `data:image/png;base64,${img.b64}` : img.url ? img.url : null;
-    if (!dataUrl) throw new Error("绘图渠道未返回图像");
+    const dataUrl = assocDataUrl(await materializeAssocImage(img));
     await db.update(vocabItems).set({ image: dataUrl }).where(eq(vocabItems.id, item.id));
     return { image: dataUrl, cached: false };
   }),

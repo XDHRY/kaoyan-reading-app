@@ -14,27 +14,52 @@ export default function GeneratePage() {
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">("medium");
   const [focus, setFocus] = useState<string[]>([]);
   const [view, setView] = useState<{ id: number; payload: GeneratedPayload } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const { user } = useUser();
 
   // 直链打开某套生成题（复盘定制卷的落点）：/generate/set/:id
   useEffect(() => {
     const id = Number(paramId);
-    if (!id || view?.id === id) return;
-    void utils.client.agent.generatedDetail.query({ id }).then((r) => {
+    if (!id || view?.id === id || !user) return;
+    setDetailLoading(true);
+    setDetailError(null);
+    utils.client.agent.generatedDetail.query({ id }).then((r) => {
       if (r) setView({ id: r.id, payload: r.payload as GeneratedPayload });
-    }).catch(() => {});
-  }, [paramId, utils.client, view?.id]);
+    }).catch((e) => {
+      setDetailError(e instanceof Error ? e.message : "加载失败，请重试");
+    }).finally(() => setDetailLoading(false));
+  }, [paramId, utils.client, view?.id, user]);
 
-  const { data: list } = trpc.agent.generatedList.useQuery();
+  const { data: list } = trpc.agent.generatedList.useQuery(undefined, { enabled: !!user });
   const generate = trpc.agent.generate.useMutation({
     onSuccess: (r) => {
+      // 生成成功即自动选中新题（幂等复用时同样落到该题），列表同步刷新
       setView({ id: r.id, payload: r.set as GeneratedPayload });
+      setDetailError(null);
       utils.agent.generatedList.invalidate();
     },
   });
+  // 命题进行中的真实耗时（每秒一跳，只显示已用时间，不伪造进度百分比）
+  useEffect(() => {
+    if (!generate.isPending) return;
+    setElapsed(0);
+    const t = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [generate.isPending]);
+
   const loadDetail = async (id: number) => {
-    const r = await utils.client.agent.generatedDetail.query({ id });
-    if (r) setView({ id: r.id, payload: r.payload as GeneratedPayload });
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const r = await utils.client.agent.generatedDetail.query({ id });
+      if (r) setView({ id: r.id, payload: r.payload as GeneratedPayload });
+    } catch (e) {
+      setDetailError(e instanceof Error ? e.message : "加载失败，请重试");
+    } finally {
+      setDetailLoading(false);
+    }
   };
 
   return (
@@ -86,7 +111,7 @@ export default function GeneratePage() {
             </div>
             <button
               onClick={() => generate.mutate({ topic, difficulty, focusTypes: focus })}
-              disabled={!topic || generate.isPending}
+              disabled={!topic || generate.isPending || !user}
               className="w-full mt-5 px-4 py-3 bg-[var(--vermilion)] text-[var(--paper)] rounded-[2px] text-[15px] font-bold print-shadow disabled:opacity-40"
             >
               {generate.isPending ? "命题官工作中……" : "开始命题"}
@@ -120,9 +145,23 @@ export default function GeneratePage() {
               <Seal size={90} seed="gen-run" center="题" animate />
               <p className="mt-4 font-bold text-[16px]">命题官正在撰写文章与题目……</p>
               <p className="text-[13px] text-[var(--ink-3)] mt-1">约 450 词文章 + 5 道题 + 干扰项设计说明</p>
+              <p className="text-[13px] text-[var(--vermilion)] mt-2 font-bold">已用 {elapsed} 秒</p>
+              <p className="text-[12px] text-[var(--ink-3)] mt-1">生成期间请勿重复提交；1 小时内同话题将复用本题</p>
             </PaperCard>
           )}
-          {view && !generate.isPending && (
+          {generate.isError && !generate.isPending && (
+            <PaperCard className="p-10 text-center">
+              <p className="text-[15px] font-bold text-[var(--vermilion)]">命题失败</p>
+              <p className="text-[13px] text-[var(--ink-2)] mt-2">{generate.error.message}</p>
+              <button
+                onClick={() => generate.reset()}
+                className="mt-4 px-4 py-2 border border-[var(--ink-2)] rounded-[2px] text-[13px] hover:text-[var(--vermilion)] hover:border-[var(--vermilion)]"
+              >
+                关闭并重试
+              </button>
+            </PaperCard>
+          )}
+          {view && !generate.isPending && !detailLoading && (
             <InkReveal key={view.id}>
               {user && (
                 <div className="mb-4 flex justify-end">
@@ -137,7 +176,35 @@ export default function GeneratePage() {
               <GeneratedPractice setId={view.id} payload={view.payload} />
             </InkReveal>
           )}
-          {!view && !generate.isPending && (
+          {detailLoading && !generate.isPending && (
+            <PaperCard className="p-8 space-y-4" aria-busy="true" aria-label="加载中">
+              <div className="h-5 w-2/5 bg-[var(--paper-deep)] rounded-[2px] animate-pulse" />
+              <div className="space-y-2">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="h-3.5 bg-[var(--paper-deep)] rounded-[2px] animate-pulse" style={{ width: `${88 - (i % 3) * 14}%` }} />
+                ))}
+              </div>
+              <div className="h-3.5 w-1/3 bg-[var(--paper-deep)] rounded-[2px] animate-pulse" />
+              <p className="text-[12px] text-[var(--ink-3)] pt-2">正在载入这套题……</p>
+            </PaperCard>
+          )}
+          {detailError && !detailLoading && !generate.isPending && (
+            <PaperCard className="p-10 text-center">
+              <p className="text-[15px] font-bold text-[var(--vermilion)]">这套题没能载入</p>
+              <p className="text-[13px] text-[var(--ink-2)] mt-2">{detailError}</p>
+              <button
+                onClick={() => {
+                  const id = Number(paramId) || view?.id;
+                  if (id) void loadDetail(id);
+                  else setDetailError(null);
+                }}
+                className="mt-4 px-4 py-2 border border-[var(--ink-2)] rounded-[2px] text-[13px] hover:text-[var(--vermilion)] hover:border-[var(--vermilion)]"
+              >
+                重试
+              </button>
+            </PaperCard>
+          )}
+          {!view && !generate.isPending && !detailLoading && !detailError && (
             <PaperCard className="p-16 text-center text-[var(--ink-3)]">
               <Seal size={80} seed="gen-idle" center="命" />
               <p className="mt-4 text-[15px]">输入话题，让命题官为你出一套仿真题</p>

@@ -32,6 +32,8 @@ const offlineAliasPlugin: Plugin = {
     if (/queries\/connection$/.test(source)) return toPosix(path.resolve(__dirname, "./src/offline/connection.ts"));
     if (source === "node:crypto") return toPosix(path.resolve(__dirname, "./src/offline/shim-node-crypto.ts"));
     if (source === "node:buffer") return toPosix(path.resolve(__dirname, "./src/offline/shim-node-buffer.ts"));
+    // 联想图文件存储依赖 node:fs / pngjs，仅服务端可用；浏览器包换成同签名替身。
+    if (/assocImageStore$/.test(source)) return toPosix(path.resolve(__dirname, "./src/offline/shim-assoc-image-store.ts"));
     return null;
   },
 };
@@ -90,7 +92,14 @@ export default defineConfig({
     devServer({ entry: "api/boot.ts", exclude: [/^\/(?!api\/).*$/] }),
     inspectAttr(), react()],
   server: {
+    host: "0.0.0.0",
     port: 3000,
+    // 3000 被占用时明确失败，绝不悄悄转到 3001——预览代理固定连 3000，
+    // 静默换端口会让代理命中旧进程/旧配置（此前"预览打不开"的诱因之一）。
+    strictPort: true,
+    // Kimi 右侧预览经内部代理转发，Host 为 3000.proxy.internal；Vite 7 默认拒绝
+    // 非白名单 Host，必须显式放行，否则请求在 Host 检查处被拦截（Blocked request）。
+    allowedHosts: ["3000.proxy.internal"],
   },
   resolve: {
     alias: [

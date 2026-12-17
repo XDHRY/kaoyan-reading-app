@@ -119,6 +119,7 @@ export default function PracticePage() {
       setDraftHint(`已恢复 ${mins} 分钟前的答题进度（${Object.keys(d.answers).length} 题）`);
       setTimeout(() => setDraftHint(""), 6000);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
   const doneForDraft = result !== null;
   useEffect(() => {
@@ -205,32 +206,19 @@ export default function PracticePage() {
   const verdicts = result?.verdicts ?? {};
 
   return (
-    <div>
-      {/* 页头 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div>
-          <Link to="/library" className="text-[13px] text-[var(--ink-3)] hover:text-[var(--ink)]">← 真题库</Link>
-          <h1 className="text-[28px] font-black mt-1">
-            {passage.year} 年 · 英语一 · Text {passage.textNo}
-          </h1>
+    <div className="practice-page">
+      {/* 暗色卷签只负责定位与动作；英文正文仍留在高对比纸面上 */}
+      <div className="practice-hero">
+        <div className="practice-year-bg" aria-hidden="true">{passage.year}</div>
+        <div className="practice-hero-main">
+          <Link to="/library" className="practice-back">← 收入真题藏卷</Link>
+          <div className="chapter-kicker light">READING SCROLL · 第 {passage.textNo} 篇</div>
+          <h1><span>{passage.year}</span><small>年 · 英语一</small><strong>Text 0{passage.textNo}</strong></h1>
         </div>
-        <div className="flex items-center gap-3 text-[13px] text-[var(--ink-3)]">
-          <StatusDot ok={passage.verifyStatus === "verified"} warn={passage.verifyStatus !== "verified"} />
-          {passage.verifyStatus === "verified" ? "双源校验一致" : "单源语料"}
-          {user && (
-            <Link
-              to={`/interactive/exam/${passageId}`}
-              className="px-3 py-1.5 bg-[var(--bamboo)] text-[var(--paper)] rounded-[2px] text-[13px] font-bold print-shadow hover:opacity-90"
-            >
-              跟我练 · 逐题走步
-            </Link>
-          )}
-          <button
-            onClick={() => setHistoryOpen(!historyOpen)}
-            className="px-3 py-1.5 border border-[var(--line)] rounded-[2px] text-[13px] hover:border-[var(--ink-2)] text-[var(--ink-2)]"
-          >
-            解析历史
-          </button>
+        <div className="practice-actions">
+          <span className="practice-verified"><StatusDot ok={passage.verifyStatus === "verified"} warn={passage.verifyStatus !== "verified"} />{passage.verifyStatus === "verified" ? "双源校验一致" : "单源语料"}</span>
+          {user && <Link to={`/interactive/exam/${passageId}`} className="practice-guided">跟我练 · 逐题走步 ↗</Link>}
+          <button onClick={() => setHistoryOpen(!historyOpen)} className="practice-history">解析历史</button>
         </div>
       </div>
 
@@ -258,9 +246,9 @@ export default function PracticePage() {
         </PaperCard>
       )}
 
-      <div className="grid lg:grid-cols-[220px_1fr] gap-6">
+      <div className="practice-workspace grid lg:grid-cols-[190px_1fr] gap-8">
         {/* SOP 步骤侧栏 */}
-        <aside className="hidden lg:block">
+        <aside className="practice-rail hidden lg:block">
           <div className="sticky top-24">
             <div className="meta-label mb-4">SOP · 六步引导</div>
             <div className="space-y-1">
@@ -435,7 +423,7 @@ export default function PracticePage() {
                 <div className="flex items-center justify-center gap-3 text-[13.5px]">
                   {done ? (
                     <span>
-                      本次得分 <b className="text-[var(--vermilion)]">{Object.values(verdicts).filter(Boolean).length} / {questions.length}</b>
+                      官方判分 <b className="text-[var(--vermilion)]">{Object.values(verdicts).filter(Boolean).length} / {questions.length}</b>
                       <span className="text-[var(--ink-3)] ml-2">面板已折叠，点右上角展开</span>
                     </span>
                   ) : running ? (
@@ -468,7 +456,7 @@ export default function PracticePage() {
                       <p className="font-bold text-[17px] mb-1">
                         {Object.keys(verdicts).length > 0 ? (
                           <>
-                            本次得分：
+                            官方判分：
                             <span className="text-[var(--vermilion)] text-[24px] mx-1">
                               {Object.values(verdicts).filter(Boolean).length} / {questions.length}
                             </span>
@@ -477,9 +465,40 @@ export default function PracticePage() {
                           <span className="text-[15px] text-[var(--ink-2)]">历史解析回看{historyModel ? ` · ${historyModel.split(" | ")[0]}` : ""}</span>
                         )}
                       </p>
+                      {Object.keys(verdicts).length > 0 && (
+                        <p className="text-[12px] text-[var(--ink-3)] mb-2">以官方答案为唯一判分基准 · AI 答案仅作无官方答案时的降级参考</p>
+                      )}
+                      {(() => {
+                        // 质量门 v6：新任务看 qualityGate；历史任务（无该字段）回退看校验官 pass
+                        const gate = result?.qualityGate ?? null;
+                        const gateFail = gate ? gate.pass === false : (result?.review as { pass?: boolean } | null)?.pass === false;
+                        if (!gateFail) return null;
+                        return (
+                          <div className="mb-3 border border-[var(--vermilion)]/60 bg-[var(--vermilion)]/5 rounded-[2px] px-3 py-2 text-left">
+                            <p className="text-[13.5px] text-[var(--vermilion)] font-bold">教学质量校验未通过 · 需要重试</p>
+                            <p className="text-[12.5px] text-[var(--ink-2)] mt-0.5">
+                              定位证据或条款引用不合规（不影响上方官方判分）。重试只重修受影响题，结构与审题不重烧。
+                            </p>
+                            {gate?.issues && gate.issues.length > 0 && (
+                              <ul className="text-[12px] text-[var(--ink-3)] mt-1 list-disc list-inside">
+                                {gate.issues.map((it, i) => (
+                                  <li key={i}>第{it.qNo}题 · {it.field}：{it.detail}</li>
+                                ))}
+                              </ul>
+                            )}
+                            <button
+                              onClick={() => { savedJobRef.current = null; setResult(null); void retry(); }}
+                              disabled={retrying}
+                              className="mt-2 px-3 py-1 border border-[var(--vermilion)] text-[var(--vermilion)] rounded-[2px] text-[13px] hover:bg-[var(--vermilion)]/10 disabled:opacity-50"
+                            >
+                              {retrying ? "重试中……" : "重试校验"}
+                            </button>
+                          </div>
+                        );
+                      })()}
                       {result?.review && (
                         <p className="text-[13.5px] text-[var(--ink-2)] mb-2">
-                          校验官总评：{String((result.review as { comment?: string }).comment ?? "通过")}
+                          教学质量校验（不影响得分）：{String((result.review as { comment?: string }).comment ?? "通过")}
                         </p>
                       )}
                       {result && result.trace.length > 0 && (

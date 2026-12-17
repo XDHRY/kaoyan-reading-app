@@ -290,8 +290,33 @@ export async function callImage(
       data?: { b64_json?: string; url?: string }[];
     };
     if (res.ok) {
-      const item = data?.data?.[0] ?? {};
-      return { b64: item.b64_json, url: item.url };
+      // OpenAI images/generations 契约：data 必须是非空数组，首项至少含 b64_json 或合法 URL。
+      // 中转站可能 HTTP 200 但 data=[]；绝不能再静默返回 {b64:undefined,url:undefined}。
+      const payload = data as { data?: unknown; error?: { message?: string } };
+      const arr = payload?.data;
+      if (!Array.isArray(arr) || arr.length === 0 || typeof arr[0] !== "object" || arr[0] === null) {
+        const summary = {
+          topKeys: data && typeof data === "object" ? Object.keys(data).slice(0, 12) : [],
+          dataType: Array.isArray(arr) ? `array(${arr.length})` : typeof arr,
+          error: typeof payload?.error?.message === "string" ? payload.error.message.slice(0, 160) : undefined,
+        };
+        throw new Error(`绘图接口未返回图片：${JSON.stringify(summary)}`);
+      }
+      const item = arr[0] as { b64_json?: unknown; url?: unknown };
+      const b64 = typeof item.b64_json === "string" && item.b64_json.trim() ? item.b64_json.trim() : undefined;
+      let imageUrl: string | undefined;
+      if (typeof item.url === "string" && item.url.trim()) {
+        try {
+          const parsed = new URL(item.url);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") imageUrl = parsed.toString();
+        } catch {
+          // 非法 URL 统一走下方“未返回图片”，不泄漏内部异常。
+        }
+      }
+      if (!b64 && !imageUrl) {
+        throw new Error(`绘图接口未返回图片：首项字段为 ${Object.keys(item).join(",") || "（空）"}，缺少有效 b64_json/url`);
+      }
+      return { b64, url: imageUrl };
     }
     lastStatus = res.status;
     lastMsg = data?.error?.message ?? JSON.stringify(data).slice(0, 300);
@@ -325,7 +350,10 @@ export async function listModels(channel: Pick<Channel, "baseUrl" | "apiKey" | "
 }
 
 /** 渠道连通性测试：发一条最小请求 */
-export async function testChannel(channel: Channel, model?: string): Promise<{ ok: boolean; detail: string }> {
+export async function testChannel(
+  channel: Channel,
+  model?: string,
+): Promise<{ ok: boolean; partial?: boolean; detail: string }> {
   const useModel = model ?? channel.models[0];
   if (!useModel) return { ok: false, detail: "该渠道尚无可用模型，请先拉取模型列表或手动添加" };
   try {
@@ -333,9 +361,10 @@ export async function testChannel(channel: Channel, model?: string): Promise<{ o
       if (channel.protocol === "anthropic") {
         return { ok: false, detail: "Anthropic 协议不支持绘图渠道" };
       }
-      // 绘图测试成本较高，仅验证鉴权：拉模型列表
+      // 默认自检不消耗绘图额度：只验证鉴权/模型列表，必须明确标为“部分通过”，
+      // 实际出图由用户单独确认触发（channel.testImage）。
       await listModels(channel);
-      return { ok: true, detail: "鉴权通过，绘图渠道可用" };
+      return { ok: true, partial: true, detail: "鉴权/模型列表通过（尚未验证实际出图）" };
     }
     const result = await callChat(channel, useModel, [{ role: "user", content: "ping" }], { maxTokens: 16 });
     return { ok: true, detail: `连通成功，模型 ${result.model} 响应正常` };
