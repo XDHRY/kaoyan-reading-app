@@ -17,7 +17,10 @@
 | 📱 安卓 | [kaoyan-5.12.6-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.6/kaoyan-5.12.6-android.apk) | 约 5 MB | 安装即用，内置全部真题与离线库，**零服务器、零网络**，推荐首选 |
 | 💻 Windows（便携） | [kaoyan-5.12.5-win.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) | 约 119 MB | 不写注册表，双击运行；需本机 MySQL 8（或指定 `KYSOP_MYSQL_BIN`） |
 | 💻 Windows（安装） | [kaoyan-5.12.5-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) | 约 119 MB | 带快捷方式与卸载入口；Windows 构建仍为 v5.12.5 |
+| 🧪 安卓（v5.13.0 预发布） | [kaoyan-5.13.0-debug.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-debug.apk) | 约 15 MB | CI 产出的 **debug 包，未签名**；含统一线与 CLI，仅供调试 / 尝鲜，正式使用请装 v5.12.6 |
 
+> ℹ️ **稳定推荐仍是 v5.12.6。** v5.13.0 目前是预发布（Pre-release），只有未签名 debug APK；等正式签名构建完成后才会转为最新稳定版。
+>
 > ⚠️ **v5.12.6 更换了 Android 签名证书，不能覆盖安装 v5.12.5。** 升级前请先在「个人中心 → 导出数据」备份，卸载旧版后再安装新 APK，安装完成后导入备份。
 >
 > iPhone / iPad 暂无客户端；iOS 用户可在电脑上按「自部署 Web」使用。新版本文件名会带版本号，**最新版永远在 [Releases / latest](https://github.com/XDHRY/kaoyan-reading-app/releases/latest)**。
@@ -100,10 +103,11 @@ CLI 复用应用内的 tRPC caller 与 SQLite 离线库，判分、错题写入�
 
 | 项目 | 当前状态 |
 |---|---|
-| 当前版本 | **v5.12.6**（2026-12-17 发布；Android 签名已更换，升级需先备份） |
+| 当前版本 | **v5.12.6**（2026-12-17 发布；稳定推荐；Android 签名已更换，升级需先备份） |
+| 最新预发布 | **v5.13.0**（2026-12-18 发布；统一线 + 隐私加固；仅 debug 未签名 APK） |
 | 主线 | `main`，已并入视觉线、离线 / CLI / 安全线（统一线） |
 | CI | Node 22 静态门禁、Vitest、离线库、CLI 端到端、Chromium 冒烟、Android Debug APK |
-| 下一版本 | **v5.13.0 规划中**（发布时创建 `release/v5.13.0`） |
+| 下一版本 | **v5.13.0 正式构建**（签名 APK 完成后转正） |
 | 分支与发布 | [docs/BRANCHES.md](docs/BRANCHES.md) |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) |
 | 已知限制与路线图 | [docs/STATUS.md](docs/STATUS.md) |
@@ -113,8 +117,9 @@ CLI 复用应用内的 tRPC caller 与 SQLite 离线库，判分、错题写入�
 | 2026-08-05 | v5.9：解题提速、拆句提质、API 设置可视化 |
 | 2026-08-08 | v5.10 / v5.11：GitHub 交付、时区与构建修复、SSRF 加固、边界测试 137 项 |
 | 2026-12-17 | v5.12.6：安全加固（渠道 URL SSRF 边界、官方答案判分锁定）、Android 签名变更 |
-| 2026-12 | 统一线并入 `main`：水墨视觉重构 + 离线 APK + CLI + 安全成果 |
-| 计划中 | v5.13.0：从工单与错题诊断中提炼下一版功能点 |
+| 2026-12-12 | 统一线并入 `main`：水墨视觉重构 + 离线 APK + CLI + 安全成果 |
+| 2026-12-18 | v5.13.0 预发布：CLI 覆盖 137 个端点、隐私脱敏快照、文档与截图重建（debug APK） |
+| 计划中 | v5.13.0 正式版：签名 APK / Windows 包与发布后回归 |
 
 ## 隐私与安全
 

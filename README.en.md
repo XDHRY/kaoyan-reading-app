@@ -16,7 +16,10 @@
 | 📱 Android | [kaoyan-5.12.6-android.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.6/kaoyan-5.12.6-android.apk) | ~5 MB | Install and go; bundled corpus and offline DB; **no server, no network** |
 | 💻 Windows portable | [kaoyan-5.12.5-win.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-win.exe) | ~119 MB | No registry writes; requires local MySQL 8 (or set `KYSOP_MYSQL_BIN`) |
 | 💻 Windows installer | [kaoyan-5.12.5-setup.exe](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.12.5/kaoyan-5.12.5-setup.exe) | ~119 MB | Shortcuts and uninstaller; Windows build remains v5.12.5 |
+| 🧪 Android (v5.13.0 pre-release) | [kaoyan-5.13.0-debug.apk](https://github.com/XDHRY/kaoyan-reading-app/releases/download/v5.13.0/kaoyan-5.13.0-debug.apk) | ~15 MB | CI **debug, unsigned** build with the unified line and CLI; testing only, use v5.12.6 for daily use |
 
+> ℹ️ **v5.12.6 remains the recommended stable build.** v5.13.0 is a pre-release with an unsigned debug APK only; it will become Latest once signed builds are available.
+>
 > ⚠️ **v5.12.6 uses a new Android signing key and cannot be installed over v5.12.5.** Export your data first, uninstall the old build, install the new APK, then import the backup.
 >
 > No iPhone/iPad client yet; iOS users can self-host the web build. The latest file is always on [Releases / latest](https://github.com/XDHRY/kaoyan-reading-app/releases/latest).
@@ -99,10 +102,11 @@ The CLI reuses the in-app tRPC caller and the SQLite offline DB, so grading and 
 
 | Item | Status |
 |---|---|
-| Current version | **v5.12.6** (released 2026-12-17; new Android signing key) |
+| Current version | **v5.12.6** (released 2026-12-17; recommended stable; new Android signing key) |
+| Latest pre-release | **v5.13.0** (released 2026-12-18; unified line + privacy hardening; unsigned debug APK only) |
 | Main line | `main`, with the visual, offline/CLI and security lines merged |
 | CI | Node 22 gates, Vitest, offline DB, CLI end-to-end, Chromium smoke, Android debug APK |
-| Next | **v5.13.0 planned** (`release/v5.13.0` will be created at release time) |
+| Next | **v5.13.0 stable build** (signed APK, then promote to Latest) |
 | Branching & releases | [docs/BRANCHES.md](docs/BRANCHES.md) |
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 | Known limitations | [docs/STATUS.md](docs/STATUS.md) |
@@ -112,8 +116,9 @@ The CLI reuses the in-app tRPC caller and the SQLite offline DB, so grading and 
 | 2026-08-05 | v5.9: faster solving, better sentence breakdown, visual API settings |
 | 2026-08-08 | v5.10 / v5.11: GitHub delivery, timezone/build fixes, SSRF hardening, 137 boundary checks |
 | 2026-12-17 | v5.12.6: security hardening and Android signing change |
-| 2026-12 | Unified line merged into `main`: visual redesign + offline APK + CLI + security |
-| Planned | v5.13.0: next feature batch derived from tickets and mistake diagnostics |
+| 2026-12-18 | Unified line merged into `main`: visual redesign + offline APK + CLI + security |
+| 2026-12-18 | v5.13.0 pre-release: 137-endpoint CLI, sanitized snapshot, rebuilt docs/screenshots (debug APK) |
+| Planned | v5.13.0 stable: signed APK/Windows builds and post-release regression |
 
 ## Privacy and security
 
